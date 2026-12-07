@@ -1,0 +1,64 @@
+# Group 6B: 跨湾浮水廊 (Floating Over-Water Viewing Gallery — Southwest Bay)
+# 1:1 meters | Graceful 68m gently arched timber & glass water-level gallery bridging the southwest bay near Bookstore & Planning Hall
+
+def arch_y(i, n) = 6.5 * sin(pi * i / n)
+def arch_x(i, n) = -34.0 + 68.0 * i / n
+def arch_z(i, n) = 0.85 + 0.55 * sin(pi * i / n)
+# Sweeping curved teak boardwalk deck floating just above emerald water
+deck = sheet(
+  [
+    [(arch_x(i, 24), arch_y(i, 24) - 2.4, arch_z(i, 24)) for i in range(25)],
+    [(arch_x(i, 24), arch_y(i, 24) + 2.4, arch_z(i, 24)) for i in range(25)]
+  ],
+  t=0.30
+)
+  | smooth(angle=45)
+  | mat("wood_teak", color=(0.60, 0.44, 0.28), metallic=0.0, roughness=0.70)
+  | group("gallery/deck")
+# Sculpted undulating pearl-white steel canopy ribbon over central 42m viewing pavilion
+canopy = sheet(
+  [
+    [(arch_x(i + 5, 24), arch_y(i + 5, 24) - 2.9, arch_z(i + 5, 24) + 3.45 + 0.75 * sin(pi * i / 14)) for i in range(15)],
+    [(arch_x(i + 5, 24), arch_y(i + 5, 24) + 2.9, arch_z(i + 5, 24) + 3.75 + 0.75 * sin(pi * i / 14)) for i in range(15)]
+  ],
+  t=0.24
+)
+  | smooth(angle=50)
+  | mat("metal_pearl_white", color=(0.94, 0.95, 0.97), metallic=0.38, roughness=0.28)
+  | group("gallery/canopy")
+# Slender cylindrical piers reaching -2.0m into lakebed
+_pier = cyl(0.22, 3.0, segs=10, z0=-2.0) | mat("concrete_dark", color=(0.24, 0.26, 0.28), metallic=0.10, roughness=0.72)
+inst(_pier, at=[(arch_x(i * 3, 24), arch_y(i * 3, 24) - 1.9, 0) for i in range(9)], name="pier_s", group="gallery/base")
+inst(_pier, at=[(arch_x(i * 3, 24), arch_y(i * 3, 24) + 1.9, 0) for i in range(9)], name="pier_n", group="gallery/base")
+# Slender white steel pavilion columns supporting the curved canopy
+_gcol = cyl(0.11, 3.7, segs=10, z0=0) | mat("metal_pearl_white", color=(0.92, 0.93, 0.95), metallic=0.45, roughness=0.28)
+inst(_gcol, at=[(arch_x(5 + i * 2, 24), arch_y(5 + i * 2, 24) - 2.15, arch_z(5 + i * 2, 24) + 0.1) for i in range(8)], name="col_s", group="gallery/frame")
+inst(_gcol, at=[(arch_x(5 + i * 2, 24), arch_y(5 + i * 2, 24) + 2.15, arch_z(5 + i * 2, 24) + 0.1) for i in range(8)], name="col_n", group="gallery/frame")
+# Frameless glass windscreens along the curved gallery edges
+glass_rail_s = sheet(
+  [
+    [(arch_x(i, 24), arch_y(i, 24) - 2.34, arch_z(i, 24) + 0.15) for i in range(25)],
+    [(arch_x(i, 24), arch_y(i, 24) - 2.34, arch_z(i, 24) + 1.20) for i in range(25)]
+  ],
+  t=0.05
+)
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("gallery/glass")
+
+glass_rail_n = sheet(
+  [
+    [(arch_x(i, 24), arch_y(i, 24) + 2.34, arch_z(i, 24) + 0.15) for i in range(25)],
+    [(arch_x(i, 24), arch_y(i, 24) + 2.34, arch_z(i, 24) + 1.20) for i in range(25)]
+  ],
+  t=0.05
+)
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("gallery/glass")
+# Warm golden linear LED cove running along deck edge & canopy underside for dusk water reflection
+glow_edge_s = tube([(arch_x(i, 20), arch_y(i, 20) - 2.46, arch_z(i, 20) - 0.08) for i in range(21)], r=0.075)
+  | mat("glow_warm_amber", color=(1.0, 0.86, 0.56), emissive=(1.0, 0.76, 0.36), emissive_strength=2.2, roughness=0.35)
+  | group("gallery/glow")
+
+glow_edge_n = tube([(arch_x(i, 20), arch_y(i, 20) + 2.46, arch_z(i, 20) - 0.08) for i in range(21)], r=0.075)
+  | mat("glow_warm_amber", color=(1.0, 0.86, 0.56), emissive=(1.0, 0.76, 0.36), emissive_strength=2.2, roughness=0.35)
+  | group("gallery/glow")

@@ -1,0 +1,161 @@
+# Group 4: 路演中心 & 独角兽码头 (East Waterfront Roadshow Center & Unicorn Pier — Detailed Architectural Edition)
+# 1:1 meters | Pavilion centered at (0,0), -X faces West straight out over Xinglong Lake; Pier extends -11m -> -66m over water
+
+def fold_z(u, v) = 5.4 + 2.6 * (1.0 - u) + 2.4 * abs(sin(pi * v * 2.0)) * (0.45 + 0.55 * (1.0 - u)) + 0.8 * (1.0 - u) * sin(pi * v)
+
+# 1. Folded Origami Standing-Seam Metal Roof + warm acoustic timber underside + 7 crisp standing-seam ridges
+roof_folded = sheet(
+  [[(-11.6 + 23.2 * i / 8, -19.6 + 39.2 * j / 16, fold_z(i / 8, j / 16)) for i in range(9)] for j in range(17)],
+  t=0.40
+)
+  | mat("metal_titanium_zinc", color=(0.76, 0.75, 0.72), metallic=0.80, roughness=0.28)
+  | group("roadshow/roof")
+
+roof_wood_soffit = sheet(
+  [[(-11.2 + 22.4 * i / 8, -19.2 + 38.4 * j / 16, fold_z(i / 8, j / 16) - 0.42) for i in range(9)] for j in range(17)],
+  t=0.14
+)
+  | mat("wood_cedar", color=(0.68, 0.48, 0.30), metallic=0.0, roughness=0.64)
+  | group("roadshow/roof")
+
+ridge_w = tube([(-11.6, -19.6 + 39.2 * j / 16, fold_z(0.0, j / 16)) for j in range(17)], r=0.18) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.22), metallic=0.88, roughness=0.30) | group("roadshow/roof")
+ridge_e = tube([(11.6, -19.6 + 39.2 * j / 16, fold_z(1.0, j / 16)) for j in range(17)], r=0.16) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.22), metallic=0.88, roughness=0.30) | group("roadshow/roof")
+ridge_0 = tube([(-11.6 + 23.2 * i / 8, -14.7, fold_z(i / 8, 0.125) + 0.22) for i in range(9)], r=0.09) | mat("metal_mullion_dark", color=(0.20, 0.21, 0.23), metallic=0.86, roughness=0.32) | group("roadshow/roof")
+ridge_1 = tube([(-11.6 + 23.2 * i / 8, -9.8, fold_z(i / 8, 0.25) + 0.22) for i in range(9)], r=0.11) | mat("metal_mullion_dark", color=(0.20, 0.21, 0.23), metallic=0.86, roughness=0.32) | group("roadshow/roof")
+ridge_2 = tube([(-11.6 + 23.2 * i / 8, -4.9, fold_z(i / 8, 0.375) + 0.22) for i in range(9)], r=0.09) | mat("metal_mullion_dark", color=(0.20, 0.21, 0.23), metallic=0.86, roughness=0.32) | group("roadshow/roof")
+ridge_3 = tube([(-11.6 + 23.2 * i / 8, 0.0, fold_z(i / 8, 0.5) + 0.22) for i in range(9)], r=0.11) | mat("metal_mullion_dark", color=(0.20, 0.21, 0.23), metallic=0.86, roughness=0.32) | group("roadshow/roof")
+ridge_4 = tube([(-11.6 + 23.2 * i / 8, 4.9, fold_z(i / 8, 0.625) + 0.22) for i in range(9)], r=0.09) | mat("metal_mullion_dark", color=(0.20, 0.21, 0.23), metallic=0.86, roughness=0.32) | group("roadshow/roof")
+ridge_5 = tube([(-11.6 + 23.2 * i / 8, 9.8, fold_z(i / 8, 0.75) + 0.22) for i in range(9)], r=0.11) | mat("metal_mullion_dark", color=(0.20, 0.21, 0.23), metallic=0.86, roughness=0.32) | group("roadshow/roof")
+ridge_6 = tube([(-11.6 + 23.2 * i / 8, 14.7, fold_z(i / 8, 0.875) + 0.22) for i in range(9)], r=0.09) | mat("metal_mullion_dark", color=(0.20, 0.21, 0.23), metallic=0.86, roughness=0.32) | group("roadshow/roof")
+
+# 2. Waterfront Plinth & Stepped Stone Revetment Amphitheater descending into lake
+pavilion_plinth = box(22.4, 39.4, 1.35, at=(0.5, 0, 0.55))
+  | mat("stone_light", color=(0.80, 0.79, 0.76), metallic=0.0, roughness=0.76)
+  | group("roadshow/base")
+
+water_step_n = box(2.4, 14.0, 0.48, at=(-11.6, 12.0, 0.45)) | add(box(1.8, 14.0, 0.34, at=(-13.2, 12.0, 0.14)))
+  | mat("stone_light", color=(0.76, 0.75, 0.72), metallic=0.0, roughness=0.80)
+  | group("roadshow/base")
+water_step_s = box(2.4, 14.0, 0.48, at=(-11.6, -12.0, 0.45)) | add(box(1.8, 14.0, 0.34, at=(-13.2, -12.0, 0.14)))
+  | mat("stone_light", color=(0.76, 0.75, 0.72), metallic=0.0, roughness=0.80)
+  | group("roadshow/base")
+
+# 3. Layer 1 Panoramic Lakeside Glass Curtain Wall (West + North + South)
+glass_west = sheet(
+  [
+    [(-9.2, -17.5 + 35.0 * j / 16, 1.15) for j in range(17)],
+    [(-9.2, -17.5 + 35.0 * j / 16, fold_z(0.10, 0.05 + 0.90 * j / 16) - 0.42) for j in range(17)]
+  ],
+  t=0.07
+)
+  | mat("glass_curtain_cyan", color=(0.68, 0.84, 0.90, 0.36), metallic=0.08, roughness=0.05, alpha=0.36, double_sided=true)
+  | group("roadshow/glass")
+
+glass_north = sheet(
+  [
+    [(-9.2 + 18.4 * i / 8, 17.5, 1.15) for i in range(9)],
+    [(-9.2 + 18.4 * i / 8, 17.5, fold_z(0.10 + 0.80 * i / 8, 0.95) - 0.42) for i in range(9)]
+  ],
+  t=0.07
+)
+  | mat("glass_curtain_cyan", color=(0.68, 0.84, 0.90, 0.36), metallic=0.08, roughness=0.05, alpha=0.36, double_sided=true)
+  | group("roadshow/glass")
+
+glass_south = sheet(
+  [
+    [(-9.2 + 18.4 * i / 8, -17.5, 1.15) for i in range(9)],
+    [(-9.2 + 18.4 * i / 8, -17.5, fold_z(0.10 + 0.80 * i / 8, 0.05) - 0.42) for i in range(9)]
+  ],
+  t=0.07
+)
+  | mat("glass_curtain_cyan", color=(0.68, 0.84, 0.90, 0.36), metallic=0.08, roughness=0.05, alpha=0.36, double_sided=true)
+  | group("roadshow/glass")
+
+east_backwall = box(2.4, 34.0, 4.1, at=(8.6, 0, 3.1))
+  | mat("stone_light", color=(0.76, 0.74, 0.70), metallic=0.0, roughness=0.78)
+  | group("roadshow/interior")
+
+# 4. Layer 2 Real 3D Steel Mullions, Transoms & Exterior Columns cleanly beneath folded roof soffit
+_wmull = box(0.24, 0.12, 5.6, z0=1.15) | mat("metal_mullion_dark", color=(0.17, 0.18, 0.20), metallic=0.88, roughness=0.32)
+inst(_wmull, at=[(-9.22, -17.5 + j * 2.5, 0) for j in range(15)], name="west_mull", group="roadshow/frame")
+
+_nsmull = box(0.12, 0.22, 4.4, z0=1.15) | mat("metal_mullion_dark", color=(0.17, 0.18, 0.20), metallic=0.88, roughness=0.32)
+inst(_nsmull, at=[(-6.5 + i * 3.0, 17.52, 0) for i in range(6)], name="north_mull", group="roadshow/frame")
+inst(_nsmull, at=[(-6.5 + i * 3.0, -17.52, 0) for i in range(6)], name="south_mull", group="roadshow/frame")
+
+transom_w1 = box(0.22, 35.2, 0.14, at=(-9.22, 0, 3.6)) | mat("metal_mullion_dark", color=(0.17, 0.18, 0.20), metallic=0.88, roughness=0.32) | group("roadshow/frame")
+transom_w2 = box(0.22, 35.2, 0.14, at=(-9.22, 0, 5.8)) | mat("metal_mullion_dark", color=(0.17, 0.18, 0.20), metallic=0.88, roughness=0.32) | group("roadshow/frame")
+
+_ecol_peak = cyl(0.18, 7.2, segs=12, z0=1.15) | mat("metal_mullion_dark", color=(0.20, 0.22, 0.25), metallic=0.88, roughness=0.30)
+inst(_ecol_peak, at=[(-10.5, -10.0, 0), (-10.5, 10.0, 0)], name="ext_col_peak", group="roadshow/frame")
+_ecol_val = cyl(0.18, 6.2, segs=12, z0=1.15) | mat("metal_mullion_dark", color=(0.20, 0.22, 0.25), metallic=0.88, roughness=0.30)
+inst(_ecol_val, at=[(-10.5, -17.0, 0), (-10.5, 0.0, 0), (-10.5, 17.0, 0)], name="ext_col_val", group="roadshow/frame")
+
+# 5. Layer 3 Visible Roadshow Auditorium Seating, Acoustic Timber Baffles & Warm Stage Glow
+stage_deck = box(4.6, 14.0, 0.85, at=(-5.8, 0, 1.62)) | mat("wood_cedar", color=(0.64, 0.44, 0.26), metallic=0.0, roughness=0.62) | group("roadshow/interior")
+tier_1 = box(1.8, 22.0, 0.55, at=(-1.2, 0, 1.48)) | mat("wood_birch", color=(0.76, 0.60, 0.42), metallic=0.0, roughness=0.64) | group("roadshow/interior")
+tier_2 = box(1.8, 22.0, 1.10, at=(0.8, 0, 1.75)) | mat("wood_birch", color=(0.74, 0.58, 0.40), metallic=0.0, roughness=0.64) | group("roadshow/interior")
+tier_3 = box(1.8, 22.0, 1.65, at=(2.8, 0, 2.02)) | mat("wood_birch", color=(0.72, 0.56, 0.38), metallic=0.0, roughness=0.64) | group("roadshow/interior")
+tier_4 = box(2.0, 22.0, 2.20, at=(4.9, 0, 2.30)) | mat("wood_birch", color=(0.70, 0.54, 0.36), metallic=0.0, roughness=0.64) | group("roadshow/interior")
+
+glow_stage = box(0.6, 16.0, 2.6, at=(7.2, 0, 3.6))
+  | mat("glow_warm_amber", color=(1.0, 0.86, 0.58), emissive=(1.0, 0.76, 0.38), emissive_strength=1.9, roughness=0.4)
+  | group("roadshow/glow")
+
+glow_ceiling = box(8.0, 26.0, 0.22, at=(-2.5, 0, 5.15))
+  | mat("glow_warm_amber", color=(1.0, 0.88, 0.62), emissive=(1.0, 0.78, 0.42), emissive_strength=1.4, roughness=0.4)
+  | group("roadshow/glow")
+
+# 6. Unicorn Pier (独角兽码头) — Boardwalk, Mooring Fingers, Benches, Pergola & 2 Berthed Electric Boats!
+pier_main = box(46.0, 7.2, 0.38, at=(-34.0, 0, 1.05)) | mat("wood_teak", color=(0.56, 0.40, 0.26), metallic=0.0, roughness=0.72) | group("roadshow/pier")
+pier_head = box(14.5, 16.5, 0.42, at=(-61.0, 0, 1.05)) | bevel(vertical, 2.5, segs=3) | mat("wood_teak", color=(0.58, 0.42, 0.28), metallic=0.0, roughness=0.70) | group("roadshow/pier")
+
+finger_n = box(16.0, 3.2, 0.32, at=(-48.0, 12.2, 0.72)) | mat("wood_teak", color=(0.54, 0.38, 0.25), metallic=0.0, roughness=0.74) | group("roadshow/pier")
+finger_s = box(16.0, 3.2, 0.32, at=(-48.0, -12.2, 0.72)) | mat("wood_teak", color=(0.54, 0.38, 0.25), metallic=0.0, roughness=0.74) | group("roadshow/pier")
+link_n = box(3.4, 9.0, 0.32, at=(-42.0, 6.8, 0.85)) | mat("wood_teak", color=(0.54, 0.38, 0.25), metallic=0.0, roughness=0.74) | group("roadshow/pier")
+link_s = box(3.4, 9.0, 0.32, at=(-42.0, -6.8, 0.85)) | mat("wood_teak", color=(0.54, 0.38, 0.25), metallic=0.0, roughness=0.74) | group("roadshow/pier")
+
+# Lakeside wooden benches along the pier promenade
+_bench = box(3.2, 0.65, 0.48, z0=1.24) | mat("wood_cedar", color=(0.68, 0.50, 0.32), metallic=0.0, roughness=0.64)
+inst(_bench, at=[(-21.0, 2.75, 0), (-32.0, 2.75, 0), (-21.0, -2.75, 0), (-32.0, -2.75, 0), (-58.0, -5.2, 0), (-58.0, 5.2, 0)], name="pier_bench", group="roadshow/pier")
+
+# 2 Sleek Moored White & Teak Electric Lake Sightseeing Boats docked beside Unicorn Pier
+_boat_hull = extrude2d([(-5.2, -1.4), (3.4, -1.55), (5.8, 0.0), (3.4, 1.55), (-5.2, 1.4)], -0.35, 0.72)
+  | smooth(angle=45)
+  | mat("metal_pearl_white", color=(0.94, 0.95, 0.96), metallic=0.25, roughness=0.28)
+inst(_boat_hull, at=[(-50.5, 16.0, 0.20), (-50.5, -16.0, 0.20)], name="boat_hull", group="roadshow/boats")
+
+_boat_cabin = box(5.4, 2.2, 1.35, at=(-0.4, 0, 1.35))
+  | bevel(vertical, 0.4, segs=2)
+  | mat("glass_curtain_cyan", color=(0.45, 0.68, 0.82, 0.52), metallic=0.14, roughness=0.06, alpha=0.52, double_sided=true)
+inst(_boat_cabin, at=[(-50.5, 16.0, 0.20), (-50.5, -16.0, 0.20)], name="boat_cabin", group="roadshow/boats")
+
+_boat_roof = box(5.8, 2.4, 0.16, at=(-0.4, 0, 2.08))
+  | bevel(vertical, 0.4, segs=2)
+  | mat("metal_pearl_white", color=(0.95, 0.96, 0.97), metallic=0.30, roughness=0.26)
+inst(_boat_roof, at=[(-50.5, 16.0, 0.20), (-50.5, -16.0, 0.20)], name="boat_roof", group="roadshow/boats")
+
+_pile = cyl(0.24, 3.2, segs=10, z0=-2.2) | mat("metal_mullion_dark", color=(0.18, 0.20, 0.22), metallic=0.80, roughness=0.45)
+inst(_pile, at=[(-16.0 - i * 8.0, 3.1, 0) for i in range(6)], name="pile_n", group="roadshow/pier")
+inst(_pile, at=[(-16.0 - i * 8.0, -3.1, 0) for i in range(6)], name="pile_s", group="roadshow/pier")
+inst(_pile, at=[(-58.0, -6.5, 0), (-58.0, 6.5, 0), (-65.0, -5.5, 0), (-65.0, 5.5, 0)], name="pile_head", group="roadshow/pier")
+
+pier_canopy = sheet(
+  [[(-66.5 + 11.0 * i / 6, -6.8 + 13.6 * j / 8, 4.6 + 1.4 * sin(pi * j / 8) + 0.7 * (1.0 - i / 6)) for i in range(7)] for j in range(9)],
+  t=0.22
+)
+  | smooth(angle=50)
+  | mat("metal_pearl_white", color=(0.92, 0.93, 0.95), metallic=0.35, roughness=0.30)
+  | group("roadshow/pier")
+
+_pcol = cyl(0.14, 3.9, segs=12, z0=1.2) | mat("metal_mullion_silver", color=(0.78, 0.81, 0.85), metallic=0.90, roughness=0.26)
+inst(_pcol, at=[(-59.0, -4.5, 0), (-59.0, 4.5, 0), (-63.5, -3.8, 0), (-63.5, 3.8, 0)], name="pier_col", group="roadshow/pier")
+
+rail_n = box(44.0, 0.06, 1.05, at=(-34.0, 3.52, 1.75)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.05, roughness=0.05, alpha=0.28, double_sided=true) | group("roadshow/pier")
+rail_s = box(44.0, 0.06, 1.05, at=(-34.0, -3.52, 1.75)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.05, roughness=0.05, alpha=0.28, double_sided=true) | group("roadshow/pier")
+
+_bollard = box(0.22, 0.22, 0.72, z0=1.24) | mat("glow_warm_amber", color=(1.0, 0.86, 0.56), emissive=(1.0, 0.76, 0.36), emissive_strength=2.2, roughness=0.35)
+inst(_bollard, at=[(-15.0 - i * 7.5, 3.25, 0) for i in range(6)], name="bollard_n", group="roadshow/glow")
+inst(_bollard, at=[(-15.0 - i * 7.5, -3.25, 0) for i in range(6)], name="bollard_s", group="roadshow/glow")
+glow_pier_rim = box(45.0, 0.16, 0.14, at=(-34.0, 3.65, 0.92)) | mat("glow_warm_amber", color=(1.0, 0.84, 0.54), emissive=(1.0, 0.74, 0.34), emissive_strength=2.0, roughness=0.35) | group("roadshow/glow")
+glow_pier_rim_s = box(45.0, 0.16, 0.14, at=(-34.0, -3.65, 0.92)) | mat("glow_warm_amber", color=(1.0, 0.84, 0.54), emissive=(1.0, 0.74, 0.34), emissive_strength=2.0, roughness=0.35) | group("roadshow/glow")

@@ -1,0 +1,113 @@
+# Group 5B: 天府菁蓉中心北岸高层幕墙塔楼群 (North Shore Glazed Skyline Trio — Parcel-Aligned & Sealed Roof Edition)
+# 1:1 meters | Anchored at (104.08275, 30.40792) with rotYDeg = +20 deg matching exact real street grid!
+# T2 (-94, -8) inside West parcel (setback >=25.1m) | T1 (+44, +28) & T3 (+106, -42) inside East parcel (setback >=22.6m & 35.1m)
+
+# Glazed Double-Height Landscaped Retail & Lobby Podiums
+podium_west_base = box(54.0, 38.0, 1.2, at=(-94.0, -8.0, 0.6)) | bevel(vertical, 2.0, segs=2) | mat("stone_light", color=(0.86, 0.87, 0.88), metallic=0.05, roughness=0.72) | group("jingrong/podium")
+podium_west_roof = box(54.0, 38.0, 1.4, at=(-94.0, -8.0, 9.4)) | bevel(vertical, 2.0, segs=2) | mat("metal_pearl_white", color=(0.91, 0.92, 0.94), metallic=0.34, roughness=0.30) | group("jingrong/podium")
+podium_west_glass = box(50.0, 34.0, 7.6, at=(-94.0, -8.0, 5.0)) | bevel(vertical, 1.6, segs=2) | mat("glass_curtain_cyan", color=(0.48, 0.68, 0.82, 0.44), metallic=0.14, roughness=0.05, alpha=0.44, double_sided=true) | group("jingrong/glass")
+podium_west_glow = box(44.0, 28.0, 6.2, at=(-94.0, -8.0, 5.0)) | mat("glow_warm_amber", color=(1.0, 0.88, 0.64), emissive=(1.0, 0.78, 0.42), emissive_strength=1.5, roughness=0.4) | group("jingrong/glow")
+
+podium_main_base = box(62.0, 40.0, 1.2, at=(44.0, 28.0, 0.6)) | bevel(vertical, 2.2, segs=2) | mat("stone_light", color=(0.86, 0.87, 0.88), metallic=0.05, roughness=0.72) | group("jingrong/podium")
+podium_main_roof = box(62.0, 40.0, 1.5, at=(44.0, 28.0, 10.6)) | bevel(vertical, 2.2, segs=2) | mat("metal_pearl_white", color=(0.91, 0.92, 0.94), metallic=0.34, roughness=0.30) | group("jingrong/podium")
+podium_main_glass = box(58.0, 36.0, 8.8, at=(44.0, 28.0, 5.6)) | bevel(vertical, 1.8, segs=2) | mat("glass_curtain_cyan", color=(0.48, 0.68, 0.82, 0.44), metallic=0.14, roughness=0.05, alpha=0.44, double_sided=true) | group("jingrong/glass")
+podium_main_glow = box(52.0, 30.0, 7.2, at=(44.0, 28.0, 5.6)) | mat("glow_warm_amber", color=(1.0, 0.88, 0.64), emissive=(1.0, 0.78, 0.42), emissive_strength=1.5, roughness=0.4) | group("jingrong/glow")
+podium_main_turf = box(56.0, 34.0, 0.35, at=(44.0, 28.0, 11.45)) | mat("turf_garden", color=(0.30, 0.54, 0.32), metallic=0.0, roughness=0.86) | group("jingrong/terraces")
+
+podium_east_base = box(50.0, 34.0, 1.2, at=(106.0, -42.0, 0.6)) | bevel(vertical, 2.0, segs=2) | mat("stone_light", color=(0.86, 0.87, 0.88), metallic=0.05, roughness=0.72) | group("jingrong/podium")
+podium_east_roof = box(50.0, 34.0, 1.4, at=(106.0, -42.0, 9.0)) | bevel(vertical, 2.0, segs=2) | mat("metal_pearl_white", color=(0.91, 0.92, 0.94), metallic=0.34, roughness=0.30) | group("jingrong/podium")
+podium_east_glass = box(46.0, 30.0, 7.2, at=(106.0, -42.0, 4.8)) | bevel(vertical, 1.6, segs=2) | mat("glass_curtain_cyan", color=(0.48, 0.68, 0.82, 0.44), metallic=0.14, roughness=0.05, alpha=0.44, double_sided=true) | group("jingrong/glass")
+podium_east_glow = box(40.0, 24.0, 5.8, at=(106.0, -42.0, 4.8)) | mat("glow_warm_amber", color=(1.0, 0.88, 0.64), emissive=(1.0, 0.78, 0.42), emissive_strength=1.5, roughness=0.4) | group("jingrong/glow")
+
+# =========================================================================
+# TOWER 1: 120m Signature Beveled Curtain-Wall Spire Tower at (+44, +28)
+# =========================================================================
+t1_glass = box(35.0, 30.0, 112.0, z0=1.0, at=(44.0, 28.0, 0))
+  | bevel(vertical, 3.6, segs=3)
+  | mat("glass_curtain_sky", color=(0.34, 0.54, 0.72, 0.56), metallic=0.22, roughness=0.05, alpha=0.56, double_sided=true)
+  | group("jingrong/glass")
+
+# Sealed solid architectural rooftop deck + mechanical screen parapet + helipad + sculpted crown fins
+t1_roof_slab = box(35.8, 30.8, 1.8, at=(44.0, 28.0, 113.8)) | bevel(vertical, 3.6, segs=3) | mat("concrete_dark", color=(0.32, 0.35, 0.39), metallic=0.15, roughness=0.72) | group("jingrong/frame")
+t1_mep_core = box(22.0, 16.0, 5.2, at=(44.0, 28.0, 117.2)) | bevel(vertical, 1.2, segs=2) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.31), metallic=0.80, roughness=0.38) | group("jingrong/frame")
+t1_helipad = cyl(6.4, 0.35, segs=32, at=(44.0, 28.0, 119.95)) | mat("concrete_dark", color=(0.36, 0.39, 0.43), metallic=0.12, roughness=0.78) | group("jingrong/frame")
+t1_crown_fin_w = box(1.3, 29.0, 8.8, at=(27.2, 28.0, 118.4)) | mat("metal_pearl_white", color=(0.92, 0.94, 0.96), metallic=0.46, roughness=0.26) | group("jingrong/frame")
+t1_crown_fin_e = box(1.3, 29.0, 8.8, at=(60.8, 28.0, 118.4)) | mat("metal_pearl_white", color=(0.92, 0.94, 0.96), metallic=0.46, roughness=0.26) | group("jingrong/frame")
+t1_crown_bridge = box(35.0, 5.5, 1.2, at=(44.0, 28.0, 122.4)) | mat("metal_pearl_white", color=(0.92, 0.94, 0.96), metallic=0.46, roughness=0.26) | group("jingrong/frame")
+t1_spire = cyl(0.32, 11.0, segs=10, z0=122.8, at=(44.0, 28.0, 0)) | mat("metal_mullion_silver", color=(0.84, 0.88, 0.92), metallic=0.92, roughness=0.20) | group("jingrong/frame")
+
+# Perimeter horizontal crown light band (wrapped cleanly along parapet rim, never on roof top!)
+t1_crown_ring = box(35.6, 30.6, 0.75, at=(44.0, 28.0, 112.4)) | cut(box(34.2, 29.2, 1.4, at=(44.0, 28.0, 112.4))) | mat("glow_cool_cyan", color=(0.68, 0.90, 1.0), emissive=(0.45, 0.80, 1.0), emissive_strength=2.0, roughness=0.3) | group("jingrong/glow")
+
+# Mid-height glowing double-height sky-lobby band (z = 60m)
+t1_skylobby_glow = box(33.2, 28.2, 3.8, at=(44.0, 28.0, 60.4)) | bevel(vertical, 3.2, segs=2) | mat("glow_warm_amber", color=(1.0, 0.90, 0.66), emissive=(1.0, 0.80, 0.44), emissive_strength=1.8, roughness=0.38) | group("jingrong/glow")
+
+_t1_floor = box(35.5, 30.5, 0.62, z0=0) | bevel(vertical, 3.6, segs=3) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.86, roughness=0.30)
+inst(_t1_floor, at=[(44.0, 28.0, 12.0 + i * 4.2) for i in range(24)], name="t1_spandrel", group="jingrong/frame")
+
+_t1_glow_band = box(30.4, 25.4, 3.0, z0=0) | bevel(vertical, 2.8, segs=2) | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.82, 0.48), emissive_strength=1.4, roughness=0.45)
+inst(_t1_glow_band, at=[(44.0, 28.0, 13.8 + i * 4.2) for i in range(23)], name="t1_office_glow", group="jingrong/glow")
+
+_t1_fin = box(0.26, 0.62, 102.0, z0=11.0) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.88, roughness=0.28)
+inst(_t1_fin, at=[(30.0 + i * 3.5, 12.95, 0) for i in range(9)], name="t1_fin_s", group="jingrong/frame")
+inst(_t1_fin, at=[(30.0 + i * 3.5, 43.05, 0) for i in range(9)], name="t1_fin_n", group="jingrong/frame")
+
+_t1_fin_ew = box(0.62, 0.26, 102.0, z0=11.0) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.88, roughness=0.28)
+inst(_t1_fin_ew, at=[(26.45, 16.0 + i * 4.0, 0) for i in range(7)], name="t1_fin_w", group="jingrong/frame")
+inst(_t1_fin_ew, at=[(61.55, 16.0 + i * 4.0, 0) for i in range(7)], name="t1_fin_e", group="jingrong/frame")
+
+# =========================================================================
+# TOWER 2: 90m Stepped Sky-Garden Curtain-Wall Tower at (-94, -8) [West Parcel]
+# =========================================================================
+t2_lower = box(33.0, 27.0, 54.0, z0=1.0, at=(-94.0, -8.0, 0)) | bevel(vertical, 2.4, segs=2) | mat("glass_curtain_sky", color=(0.36, 0.56, 0.74, 0.56), metallic=0.22, roughness=0.05, alpha=0.56, double_sided=true) | group("jingrong/glass")
+t2_upper = box(27.0, 23.0, 34.0, z0=55.0, at=(-96.0, -6.0, 0)) | bevel(vertical, 2.2, segs=2) | mat("glass_curtain_sky", color=(0.36, 0.56, 0.74, 0.56), metallic=0.22, roughness=0.05, alpha=0.56, double_sided=true) | group("jingrong/glass")
+
+# Sealed solid intermediate setback slab + green sky-terrace
+t2_mid_slab = box(33.8, 27.8, 1.1, at=(-94.0, -8.0, 55.2)) | bevel(vertical, 2.4, segs=2) | mat("metal_pearl_white", color=(0.91, 0.93, 0.95), metallic=0.36, roughness=0.28) | group("jingrong/frame")
+t2_terrace_turf = box(31.6, 25.6, 0.45, at=(-94.0, -8.0, 55.95)) | mat("turf_garden", color=(0.32, 0.56, 0.34), metallic=0.0, roughness=0.86) | group("jingrong/terraces")
+
+# Sealed solid architectural roof slab + parapet + mechanical penthouse (ZERO interior glow visible on roof!)
+t2_roof_slab = box(27.8, 23.8, 1.4, at=(-96.0, -6.0, 89.6)) | bevel(vertical, 2.2, segs=2) | mat("concrete_dark", color=(0.34, 0.37, 0.41), metallic=0.14, roughness=0.72) | group("jingrong/frame")
+t2_crown_parapet = box(28.0, 24.0, 2.2, at=(-96.0, -6.0, 91.2)) | cut(box(25.2, 21.2, 3.0, at=(-96.0, -6.0, 91.4))) | mat("metal_pearl_white", color=(0.91, 0.93, 0.95), metallic=0.40, roughness=0.28) | group("jingrong/frame")
+t2_mep = box(16.0, 12.0, 3.6, at=(-96.0, -6.0, 92.0)) | bevel(vertical, 0.8, segs=2) | mat("metal_mullion_dark", color=(0.26, 0.29, 0.33), metallic=0.78, roughness=0.40) | group("jingrong/frame")
+t2_crown_ring = box(27.8, 23.8, 0.65, at=(-96.0, -6.0, 88.8)) | cut(box(26.4, 22.4, 1.2, at=(-96.0, -6.0, 88.8))) | mat("glow_cool_cyan", color=(0.68, 0.90, 1.0), emissive=(0.45, 0.80, 1.0), emissive_strength=1.8, roughness=0.3) | group("jingrong/glow")
+
+_t2_sp = box(33.5, 27.5, 0.58, z0=0) | bevel(vertical, 2.4, segs=2) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.86, roughness=0.30)
+inst(_t2_sp, at=[(-94.0, -8.0, 10.0 + i * 4.2) for i in range(11)], name="t2_sp_low", group="jingrong/frame")
+
+_t2_sp_up = box(27.5, 23.5, 0.58, z0=0) | bevel(vertical, 2.2, segs=2) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.86, roughness=0.30)
+inst(_t2_sp_up, at=[(-96.0, -6.0, 60.0 + i * 4.2) for i in range(7)], name="t2_sp_up", group="jingrong/frame")
+
+# Glow bands stay cleanly inside the glass envelope below the solid roof slabs
+_t2_glow = box(28.4, 22.4, 2.9, z0=0) | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.82, 0.48), emissive_strength=1.4, roughness=0.45)
+inst(_t2_glow, at=[(-94.0, -8.0, 11.8 + i * 4.2) for i in range(10)], name="t2_glow_low", group="jingrong/glow")
+_t2_glow_u = box(22.6, 18.6, 2.9, z0=0) | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.82, 0.48), emissive_strength=1.45, roughness=0.45)
+inst(_t2_glow_u, at=[(-96.0, -6.0, 61.8 + i * 4.2) for i in range(6)], name="t2_glow_up", group="jingrong/glow")
+
+_t2_fin = box(0.24, 0.52, 54.0, z0=1.0) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.88, roughness=0.28)
+inst(_t2_fin, at=[(-108.0 + i * 3.5, -21.55, 0) for i in range(9)], name="t2_fin_s", group="jingrong/frame")
+inst(_t2_fin, at=[(-108.0 + i * 3.5, 5.55, 0) for i in range(9)], name="t2_fin_n", group="jingrong/frame")
+_t2_fin_up = box(0.24, 0.52, 33.5, z0=55.5) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.88, roughness=0.28)
+inst(_t2_fin_up, at=[(-106.5 + i * 3.5, -17.55, 0) for i in range(7)], name="t2_fin_us", group="jingrong/frame")
+inst(_t2_fin_up, at=[(-106.5 + i * 3.5, 5.55, 0) for i in range(7)], name="t2_fin_un", group="jingrong/frame")
+
+# =========================================================================
+# TOWER 3: 74m Lakeside Curtain-Wall Tower at (+106, -42) [East Parcel]
+# =========================================================================
+t3_glass = box(31.0, 25.0, 71.0, z0=1.0, at=(106.0, -42.0, 0)) | bevel(vertical, 2.4, segs=2) | mat("glass_curtain_sky", color=(0.36, 0.56, 0.74, 0.56), metallic=0.22, roughness=0.05, alpha=0.56, double_sided=true) | group("jingrong/glass")
+
+# Sealed solid architectural roof slab + perimeter parapet + rooftop mechanical louver enclosure (NO cyan pool!)
+t3_roof_slab = box(31.8, 25.8, 1.4, at=(106.0, -42.0, 72.6)) | bevel(vertical, 2.4, segs=2) | mat("concrete_dark", color=(0.34, 0.37, 0.41), metallic=0.14, roughness=0.72) | group("jingrong/frame")
+t3_crown_parapet = box(32.0, 26.0, 2.2, at=(106.0, -42.0, 74.2)) | cut(box(29.0, 23.0, 3.0, at=(106.0, -42.0, 74.4))) | mat("metal_pearl_white", color=(0.91, 0.93, 0.95), metallic=0.40, roughness=0.28) | group("jingrong/frame")
+t3_mep = box(18.0, 13.0, 3.4, at=(106.0, -42.0, 75.0)) | bevel(vertical, 0.8, segs=2) | mat("metal_mullion_dark", color=(0.26, 0.29, 0.33), metallic=0.78, roughness=0.40) | group("jingrong/frame")
+t3_crown_ring = box(31.8, 25.8, 0.65, at=(106.0, -42.0, 71.8)) | cut(box(30.4, 24.4, 1.2, at=(106.0, -42.0, 71.8))) | mat("glow_cool_cyan", color=(0.68, 0.90, 1.0), emissive=(0.45, 0.80, 1.0), emissive_strength=1.8, roughness=0.3) | group("jingrong/glow")
+
+_t3_sp = box(31.5, 25.5, 0.58, z0=0) | bevel(vertical, 2.4, segs=2) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.86, roughness=0.30)
+inst(_t3_sp, at=[(106.0, -42.0, 10.0 + i * 4.1) for i in range(15)], name="t3_spandrel", group="jingrong/frame")
+
+_t3_glow = box(26.4, 20.4, 2.9, z0=0) | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.82, 0.48), emissive_strength=1.4, roughness=0.45)
+inst(_t3_glow, at=[(106.0, -42.0, 11.6 + i * 4.1) for i in range(14)], name="t3_glow", group="jingrong/glow")
+
+_t3_fin = box(0.24, 0.52, 63.0, z0=9.0) | mat("metal_mullion_dark", color=(0.24, 0.27, 0.32), metallic=0.88, roughness=0.28)
+inst(_t3_fin, at=[(92.0 + i * 3.5, -54.55, 0) for i in range(9)], name="t3_fin_s", group="jingrong/frame")
+inst(_t3_fin, at=[(92.0 + i * 3.5, -29.45, 0) for i in range(9)], name="t3_fin_n", group="jingrong/frame")

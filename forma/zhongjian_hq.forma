@@ -1,0 +1,69 @@
+# Group 5A: 中建滨湖设计总部 (CSCEC Lakeside Terraced Design HQ — Detailed Architectural Edition)
+# 1:1 meters | -Y faces South across Xinglong Lake! Cascading green sky-terraces 54m -> 38m -> 24m -> 12m + sky-bridge & rooftop gardens
+
+# 1. Lakeside Landscaped Granite Podium + Cantilevered South Entrance Portico Canopy
+podium_base = box(108.0, 70.0, 1.2, at=(0, 0, 0.6))
+  | bevel(vertical, 2.0, segs=2)
+  | mat("stone_light", color=(0.84, 0.84, 0.82), metallic=0.0, roughness=0.74)
+  | group("zhongjian/base")
+
+portico_canopy = box(26.0, 9.5, 0.55, at=(0, -33.0, 6.2))
+  | bevel(vertical, 0.6, segs=2)
+  | mat("metal_pearl_white", color=(0.93, 0.94, 0.96), metallic=0.38, roughness=0.28)
+  | group("zhongjian/frame")
+_p_col = cyl(0.26, 5.2, segs=12, z0=1.0) | mat("metal_mullion_dark", color=(0.20, 0.22, 0.25), metallic=0.88, roughness=0.30)
+inst(_p_col, at=[(-10.5, -36.5, 0), (-3.5, -36.5, 0), (3.5, -36.5, 0), (10.5, -36.5, 0)], name="portico_col", group="zhongjian/frame")
+
+# 2. Four Cascading Terraced Office Blocks stepping down toward Xinglong Lake (-Y)
+b1_glass = box(86.0, 22.0, 11.4, at=(0, -18.0, 6.8)) | bevel(vertical, 1.2, segs=2) | mat("glass_curtain_sky", color=(0.50, 0.68, 0.82, 0.56), metallic=0.14, roughness=0.06, alpha=0.56, double_sided=true) | group("zhongjian/glass")
+b1_glow = box(80.0, 16.5, 9.6, at=(0, -18.0, 6.8)) | mat("glow_warm_ivory", color=(1.0, 0.93, 0.78), emissive=(1.0, 0.82, 0.50), emissive_strength=1.4, roughness=0.45) | group("zhongjian/glow")
+b1_turf = box(84.0, 20.0, 0.4, at=(0, -18.0, 12.85)) | mat("turf_garden", color=(0.30, 0.55, 0.32), metallic=0.0, roughness=0.86) | group("zhongjian/terraces")
+
+b2_glass = box(92.0, 24.0, 23.2, at=(-2.0, -3.0, 12.7)) | bevel(vertical, 1.2, segs=2) | mat("glass_curtain_sky", color=(0.50, 0.68, 0.82, 0.56), metallic=0.14, roughness=0.06, alpha=0.56, double_sided=true) | group("zhongjian/glass")
+b2_glow = box(86.0, 18.5, 21.0, at=(-2.0, -3.0, 12.7)) | mat("glow_warm_ivory", color=(1.0, 0.93, 0.78), emissive=(1.0, 0.82, 0.50), emissive_strength=1.35, roughness=0.45) | group("zhongjian/glow")
+b2_turf = box(89.5, 22.0, 0.4, at=(-2.0, -3.0, 24.7)) | mat("turf_garden", color=(0.32, 0.57, 0.34), metallic=0.0, roughness=0.86) | group("zhongjian/terraces")
+
+b3_glass = box(54.0, 22.0, 37.2, at=(-18.0, 13.0, 19.7)) | bevel(vertical, 1.2, segs=2) | mat("glass_curtain_sky", color=(0.48, 0.66, 0.80, 0.56), metallic=0.14, roughness=0.06, alpha=0.56, double_sided=true) | group("zhongjian/glass")
+b3_glow = box(48.0, 16.5, 34.8, at=(-18.0, 13.0, 19.7)) | mat("glow_warm_ivory", color=(1.0, 0.93, 0.78), emissive=(1.0, 0.82, 0.50), emissive_strength=1.35, roughness=0.45) | group("zhongjian/glow")
+b3_turf = box(51.5, 20.0, 0.4, at=(-18.0, 13.0, 38.7)) | mat("turf_garden", color=(0.32, 0.57, 0.34), metallic=0.0, roughness=0.86) | group("zhongjian/terraces")
+
+b4_glass = box(42.0, 24.0, 53.0, at=(22.0, 15.0, 27.6)) | bevel(vertical, 1.4, segs=2) | mat("glass_curtain_sky", color=(0.46, 0.64, 0.79, 0.56), metallic=0.15, roughness=0.06, alpha=0.56, double_sided=true) | group("zhongjian/glass")
+b4_glow = box(36.0, 18.5, 50.0, at=(22.0, 15.0, 27.6)) | mat("glow_warm_ivory", color=(1.0, 0.93, 0.78), emissive=(1.0, 0.82, 0.50), emissive_strength=1.4, roughness=0.45) | group("zhongjian/glow")
+b4_crown = box(43.2, 25.2, 1.5, at=(22.0, 15.0, 54.6)) | bevel(vertical, 1.4, segs=2) | mat("metal_pearl_white", color=(0.93, 0.94, 0.96), metallic=0.36, roughness=0.28) | group("zhongjian/frame")
+b4_mep_screen = box(32.0, 15.0, 3.2, at=(22.0, 15.0, 56.8)) | cut(box(29.0, 12.0, 4.0, at=(22.0, 15.0, 57.0))) | mat("metal_mullion_silver", color=(0.82, 0.85, 0.88), metallic=0.82, roughness=0.28) | group("zhongjian/frame")
+
+# 3. Crisp Pearl-White Horizontal Floorplate Eyebrows & 3D Vertical Aluminum Mullions
+_slab1 = box(88.2, 24.2, 0.58, z0=0) | bevel(vertical, 1.3, segs=2) | mat("metal_pearl_white", color=(0.92, 0.93, 0.95), metallic=0.32, roughness=0.30)
+inst(_slab1, at=[(0, -18.0, 4.4 + i * 3.9) for i in range(3)], name="eyebrow_b1", group="zhongjian/frame")
+
+_slab2 = box(94.2, 26.2, 0.58, z0=0) | bevel(vertical, 1.3, segs=2) | mat("metal_pearl_white", color=(0.92, 0.93, 0.95), metallic=0.32, roughness=0.30)
+inst(_slab2, at=[(-2.0, -3.0, 4.4 + i * 4.0) for i in range(6)], name="eyebrow_b2", group="zhongjian/frame")
+
+_slab3 = box(56.2, 24.2, 0.58, z0=0) | bevel(vertical, 1.3, segs=2) | mat("metal_pearl_white", color=(0.92, 0.93, 0.95), metallic=0.32, roughness=0.30)
+inst(_slab3, at=[(-18.0, 13.0, 6.0 + i * 4.0) for i in range(9)], name="eyebrow_b3", group="zhongjian/frame")
+
+_slab4 = box(44.2, 26.2, 0.58, z0=0) | bevel(vertical, 1.4, segs=2) | mat("metal_pearl_white", color=(0.92, 0.93, 0.95), metallic=0.32, roughness=0.30)
+inst(_slab4, at=[(22.0, 15.0, 6.0 + i * 4.0) for i in range(13)], name="eyebrow_b4", group="zhongjian/frame")
+
+_m1 = box(0.18, 0.38, 11.4, z0=1.2) | mat("metal_mullion_silver", color=(0.76, 0.79, 0.84), metallic=0.88, roughness=0.26)
+inst(_m1, at=[(-40.0 + i * 4.0, -29.05, 0) for i in range(21)], name="mull_b1", group="zhongjian/frame")
+
+_m2 = box(0.18, 0.38, 23.2, z0=1.2) | mat("metal_mullion_silver", color=(0.76, 0.79, 0.84), metallic=0.88, roughness=0.26)
+inst(_m2, at=[(-44.0 + i * 4.0, -15.05, 0) for i in range(22)], name="mull_b2", group="zhongjian/frame")
+
+_m3 = box(0.20, 0.42, 37.2, z0=1.2) | mat("metal_mullion_silver", color=(0.76, 0.79, 0.84), metallic=0.88, roughness=0.26)
+inst(_m3, at=[(-42.0 + i * 4.0, 1.95, 0) for i in range(13)], name="mull_b3", group="zhongjian/frame")
+
+_m4 = box(0.22, 0.44, 53.0, z0=1.2) | mat("metal_mullion_silver", color=(0.76, 0.79, 0.84), metallic=0.88, roughness=0.26)
+inst(_m4, at=[(4.0 + i * 3.6, 2.95, 0) for i in range(11)], name="mull_b4", group="zhongjian/frame")
+
+# Architectural rooftop sky-garden timber pergola with 4 posts & landscaped terrace trees
+pergola_b2 = box(18.0, 6.0, 0.32, at=(-26.0, -6.0, 28.0)) | mat("wood_teak", color=(0.58, 0.42, 0.28), metallic=0.0, roughness=0.68) | group("zhongjian/terraces")
+_perg_post = box(0.26, 0.26, 3.2, z0=24.8) | mat("wood_teak", color=(0.54, 0.38, 0.24), metallic=0.0, roughness=0.70)
+inst(_perg_post, at=[(-34.2, -8.5, 0), (-17.8, -8.5, 0), (-34.2, -3.5, 0), (-17.8, -3.5, 0)], name="perg_post", group="zhongjian/terraces")
+_t_tree = sphere(2.1) | scale(1.0, 1.0, 0.88) | move(0, 0, 2.8) | add(cyl(0.22, 1.9, segs=8, z0=0)) | mat("turf_garden", color=(0.24, 0.48, 0.28), metallic=0.0, roughness=0.88)
+inst(_t_tree, at=[(-32.0, -21.0, 13.0), (-14.0, -21.0, 13.0), (16.0, -21.0, 13.0), (34.0, -21.0, 13.0), (-34.0, -4.0, 24.9), (-10.0, -4.0, 24.9), (18.0, -4.0, 24.9), (-34.0, 13.0, 38.9), (-12.0, 13.0, 38.9)], name="hq_trees", group="zhongjian/terraces")
+
+crown_glow = box(41.5, 23.5, 0.65, at=(22.0, 15.0, 53.55))
+  | mat("glow_cool_cyan", color=(0.65, 0.90, 1.0), emissive=(0.45, 0.80, 1.0), emissive_strength=1.8, roughness=0.3)
+  | group("zhongjian/glow")

@@ -1,0 +1,414 @@
+import maplibregl from 'maplibre-gl';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { lngLatToLocalXZ, syncThreeCamera } from '../geo/coords';
+import { LANDMARK_PLACEMENTS } from '../geo/landmarks';
+import type { BasemapMode, SolarState, XinglongGeoBundle } from '../geo/types';
+import { createContextWorld, type ContextWorldSystem } from './contextWorld';
+import { createMaterialRegistry, upgradeLandmarkMaterials, type MaterialRegistry } from './materials';
+import { RealTimeRaytracePipeline } from './raytracePipeline';
+import { ProceduralSkyEnv } from './skyEnv';
+import { createArchitecturalTextureLibrary, type ArchitecturalTextureLibrary } from './textures';
+import { createXinglongWater, WATER_LEVEL_Y, type DynamicWaterSystem } from './water';
+
+export interface ProjectedLabel {
+  id: string;
+  name: string;
+  presetId: string;
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
+  readonly id = 'xinglong-3d-layer';
+  readonly type = 'custom' as const;
+  readonly renderingMode = '3d' as const;
+
+  private map: maplibregl.Map | null = null;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private glContext: WebGLRenderingContext | WebGL2RenderingContext | null = null;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+
+  private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private fillLight: THREE.DirectionalLight;
+  private lakeBounceLight: THREE.DirectionalLight;
+
+  private skyEnv: ProceduralSkyEnv | null = null;
+  private raytracePipeline: RealTimeRaytracePipeline | null = null;
+  private texLib: ArchitecturalTextureLibrary | null = null;
+  private water: DynamicWaterSystem;
+  private contextWorld: ContextWorldSystem | null = null;
+  private bundle: XinglongGeoBundle;
+  private materials: MaterialRegistry;
+  private landmarksGroup: THREE.Group;
+
+  private solar: SolarState;
+  private basemap: BasemapMode;
+  private raytraceEnabled = true;
+  private startTime = performance.now();
+  private modelsLoaded = false;
+
+  private labelAnchors: {
+    id: string;
+    name: string;
+    presetId: string;
+    pos: THREE.Vector3;
+  }[] = [];
+  private onLabelsUpdate?: (labels: ProjectedLabel[]) => void;
+
+  constructor(
+    bundle: XinglongGeoBundle,
+    initialSolar: SolarState,
+    initialBasemap: BasemapMode,
+    onLabelsUpdate?: (labels: ProjectedLabel[]) => void,
+  ) {
+    this.solar = initialSolar;
+    this.basemap = initialBasemap;
+    this.onLabelsUpdate = onLabelsUpdate;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera();
+
+    // Primary Chengdu Sun DirectionalLight with dynamic camera-focused PCFSoft shadows (4096 in Raytrace mode!)
+    this.sunLight = new THREE.DirectionalLight(0xfff1dc, 2.4);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(4096, 4096);
+    this.sunLight.shadow.radius = 3.2;
+    this.sunLight.shadow.bias = -0.00028;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 3600;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Atmospheric sky/ground hemisphere bounce
+    this.hemiLight = new THREE.HemisphereLight(0xb8d8f4, 0x6f7a78, 0.95);
+    this.scene.add(this.hemiLight);
+
+    // Subtle cool sky bounce opposite the sun so shadowed curtain walls stay readable
+    this.fillLight = new THREE.DirectionalLight(0x88b4e6, 0.35);
+    this.scene.add(this.fillLight);
+
+    // Multi-bounce GI indirect lake-surface bounce light (illuminates overhanging eaves, bridges & glass undersides in Raytrace mode)
+    this.lakeBounceLight = new THREE.DirectionalLight(0x6ac4be, 0.38);
+    this.lakeBounceLight.position.set(0, -320, 0);
+    this.scene.add(this.lakeBounceLight);
+    this.scene.add(this.lakeBounceLight.target);
+
+    this.bundle = bundle;
+    this.materials = createMaterialRegistry();
+    this.water = createXinglongWater(bundle);
+    this.landmarksGroup = new THREE.Group();
+    this.landmarksGroup.name = 'forma_landmarks';
+
+    this.scene.add(this.water.group);
+    this.scene.add(this.landmarksGroup);
+
+    // Precompute 3D label anchors for the minimalist landmark pills
+    for (const item of LANDMARK_PLACEMENTS) {
+      if (!item.labelName) continue;
+      const [x, z] = lngLatToLocalXZ(item.lng, item.lat);
+      this.labelAnchors.push({
+        id: item.id,
+        name: item.labelName,
+        presetId: item.presetId,
+        pos: new THREE.Vector3(x, (item.labelHeight ?? 20) + 4, z),
+      });
+    }
+  }
+
+  onAdd(map: maplibregl.Map, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
+    this.map = map;
+
+    if (!this.renderer || this.glContext !== gl) {
+      this.glContext = gl;
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: map.getCanvas(),
+        context: gl,
+        antialias: true,
+      });
+      this.renderer.autoClear = false;
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = this.solar.exposure;
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+      this.skyEnv?.dispose();
+      this.skyEnv = new ProceduralSkyEnv(this.renderer);
+
+      this.raytracePipeline?.dispose();
+      this.raytracePipeline = new RealTimeRaytracePipeline(this.renderer);
+
+      if (!this.texLib) {
+        this.texLib = createArchitecturalTextureLibrary(this.renderer);
+      }
+      if (!this.contextWorld) {
+        this.contextWorld = createContextWorld(this.bundle, this.texLib);
+        this.scene.add(this.contextWorld.group);
+      }
+      this.contextWorld.setRaytraceMode(this.raytraceEnabled);
+      this.water.setReflection(this.raytracePipeline.reflectionTexture, this.raytraceEnabled);
+    }
+
+    this.applySolarAndTheme(true);
+
+    if (!this.modelsLoaded) {
+      this.modelsLoaded = true;
+      void this.loadAllLandmarks();
+    }
+  }
+
+  private async loadAllLandmarks(): Promise<void> {
+    const loader = new GLTFLoader();
+    const envMap = this.scene.environment;
+
+    await Promise.all(
+      LANDMARK_PLACEMENTS.map(async (spec) => {
+        try {
+          const gltf = await loader.loadAsync(spec.modelUrl);
+          const root = gltf.scene;
+          root.name = `landmark_${spec.id}`;
+
+          const [x, z] = lngLatToLocalXZ(spec.lng, spec.lat);
+          // Bookstore sits right on waterline datum so its -1.08m glass plunges beneath WATER_LEVEL_Y
+          const yElev = spec.id === 'bookstore' ? WATER_LEVEL_Y : spec.elevation;
+          root.position.set(x, yElev, z);
+          root.rotation.y = (spec.rotYDeg * Math.PI) / 180;
+
+          upgradeLandmarkMaterials(root, this.materials, envMap, this.texLib);
+          this.landmarksGroup.add(root);
+        } catch (err) {
+          console.error(`[Forma] Failed to load ${spec.modelUrl}:`, err);
+        }
+      }),
+    );
+
+    this.applySolarAndTheme(false);
+    this.map?.triggerRepaint();
+  }
+
+  setSolar(solar: SolarState): void {
+    this.solar = solar;
+    this.applySolarAndTheme(false);
+    this.map?.triggerRepaint();
+  }
+
+  setBasemap(basemap: BasemapMode): void {
+    this.basemap = basemap;
+    this.contextWorld?.updateTheme(this.solar, this.basemap);
+    this.map?.triggerRepaint();
+  }
+
+  setRaytrace(enabled: boolean): void {
+    if (this.raytraceEnabled === enabled) return;
+    this.raytraceEnabled = enabled;
+
+    const targetSize = enabled ? 4096 : 2048;
+    if (this.sunLight.shadow.mapSize.x !== targetSize) {
+      this.sunLight.shadow.mapSize.set(targetSize, targetSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.sunLight.shadow.radius = enabled ? 3.2 : 2.0;
+    this.sunLight.shadow.bias = enabled ? -0.00028 : -0.00045;
+    this.sunLight.shadow.normalBias = enabled ? 0.025 : 0.035;
+
+    this.contextWorld?.setRaytraceMode(enabled);
+    if (this.raytracePipeline) {
+      this.water.setReflection(
+        enabled ? this.raytracePipeline.reflectionTexture : this.raytracePipeline.fallbackTexture,
+        enabled,
+      );
+    }
+    this.applySolarAndTheme(false);
+    this.map?.triggerRepaint();
+  }
+
+  private applySolarAndTheme(forceEnv: boolean): void {
+    const s = this.solar;
+    const g = s.nightGlow;
+    const goldenW = Math.max(0, 1 - Math.abs(s.altitudeDeg - 10) / 15) * (1 - g);
+
+    this.sunLight.color.setRGB(...s.sunColor);
+    this.sunLight.intensity = s.sunIntensity * (this.raytraceEnabled ? 1.06 : 1.0);
+
+    this.hemiLight.color.setRGB(...s.hemiSkyColor);
+    this.hemiLight.groundColor.setRGB(...s.hemiGroundColor);
+    this.hemiLight.intensity = s.hemiIntensity;
+
+    this.fillLight.position.set(-s.sunDir[0] * 800, 500, -s.sunDir[2] * 800);
+    this.fillLight.color.setRGB(...s.skyHorizon);
+    this.fillLight.intensity = (0.22 + (1 - g) * 0.25) * (this.raytraceEnabled ? 1.24 : 1.0);
+
+    // Multi-bounce indirect lake/ground GI light active in Raytrace mode
+    this.lakeBounceLight.position.set(-s.sunDir[0] * 260, -340, -s.sunDir[2] * 260);
+    if (g > 0.35) {
+      this.lakeBounceLight.color.setRGB(0.18, 0.44, 0.68);
+    } else if (goldenW > 0.25) {
+      this.lakeBounceLight.color.setRGB(
+        0.42 + goldenW * 0.56,
+        0.72 - goldenW * 0.14,
+        0.68 - goldenW * 0.36,
+      );
+    } else {
+      this.lakeBounceLight.color.setRGB(0.40, 0.76, 0.74);
+    }
+    this.lakeBounceLight.intensity = this.raytraceEnabled ? 0.36 * (1 - g * 0.55) + goldenW * 0.22 : 0.0;
+
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = s.exposure * (this.raytraceEnabled ? 1.03 : 1.0);
+    }
+
+    if (this.skyEnv) {
+      const env = this.skyEnv.update(s, forceEnv);
+      this.scene.environment = env;
+      this.materials.updateLighting(s, env, this.raytraceEnabled);
+    }
+
+    this.contextWorld?.updateTheme(s, this.basemap);
+  }
+
+  render(
+    gl: WebGLRenderingContext | WebGL2RenderingContext,
+    args: maplibregl.CustomRenderMethodInput,
+  ): void {
+    if (!this.renderer || !this.map) return;
+
+    // Keep Three.js viewport strictly locked to MapLibre's live GL framebuffer size without touching canvas.width
+    const bufW = gl.drawingBufferWidth;
+    const bufH = gl.drawingBufferHeight;
+    if (bufW > 0 && bufH > 0) {
+      this.renderer.setViewport(0, 0, bufW, bufH);
+    }
+
+    // MapLibre v5 passes { defaultProjectionData: { mainMatrix } }, v4 passes matrix array directly
+    const matrix =
+      (args as unknown as { defaultProjectionData?: { mainMatrix: Float64Array | number[] } })
+        ?.defaultProjectionData?.mainMatrix ?? (args as unknown as ArrayLike<number>);
+    if (!matrix) return;
+
+    const { targetLocal, cameraDistance } = syncThreeCamera(this.map, matrix, this.camera);
+
+    // Dynamic target-focused shadow frustum:
+    // Tight (~140-260m) when zoomed in to 1:1 Bookstore/Silicon Cube for razor-sharp mullion/cable shadows,
+    // expanding smoothly up to ~2200m for full Xinglong Lake panorama!
+    const halfExtent = Math.max(130, Math.min(2200, cameraDistance * 0.72));
+    const sunDist = Math.max(700, halfExtent * 1.45);
+    const [sx, sy, sz] = this.solar.sunDir;
+
+    this.sunLight.target.position.set(targetLocal.x, 0, targetLocal.z);
+    this.sunLight.position.set(
+      targetLocal.x + sx * sunDist,
+      Math.max(90, sy * sunDist),
+      targetLocal.z + sz * sunDist,
+    );
+    this.sunLight.target.updateMatrixWorld();
+
+    const sc = this.sunLight.shadow.camera;
+    sc.left = -halfExtent;
+    sc.right = halfExtent;
+    sc.top = halfExtent;
+    sc.bottom = -halfExtent;
+    sc.near = Math.max(20, sunDist - halfExtent * 1.8);
+    sc.far = sunDist + halfExtent * 2.2;
+    sc.updateProjectionMatrix();
+
+    // Update animated emerald ripples, gliding lake sailboats & flowing avenue traffic
+    const timeSec = (performance.now() - this.startTime) * 0.001;
+    this.water.update(timeSec, this.solar, this.camera.position);
+    this.contextWorld?.updateAnimation(timeSec);
+
+    // Pass 1 (Raytrace Mode): Real-Time 3D Planar Water Mirror Reflection across y = WATER_LEVEL_Y
+    if (this.raytraceEnabled && this.raytracePipeline && bufW > 0 && bufH > 0) {
+      this.raytracePipeline.renderPlanarReflection(
+        this.renderer,
+        gl,
+        this.scene,
+        this.camera,
+        WATER_LEVEL_Y,
+        bufW,
+        bufH,
+        () => {
+          this.water.group.visible = false;
+        },
+        () => {
+          this.water.group.visible = true;
+        },
+      );
+      this.water.setReflection(this.raytracePipeline.reflectionTexture, true);
+    }
+
+    // Pass 2: Main 3D scene cleanly into shared MapLibre WebGL context without wiping basemap tiles
+    this.renderer.resetState();
+    this.renderer.render(this.scene, this.camera);
+
+    // Pass 3 (Raytrace Mode at Golden Sunset / Blue Hour / Night): Selective Quarter-Res HDR Additive Bloom
+    // Keep foliage visible so forest canopies properly occlude greenway lights & windows behind trees!
+    if (this.raytraceEnabled && this.raytracePipeline && bufW > 0 && bufH > 0) {
+      const g = this.solar.nightGlow;
+      const goldenW = Math.max(0, 1 - Math.abs(this.solar.altitudeDeg - 10) / 14) * (1 - g);
+      const bloomIntensity = Math.min(0.42, g * 0.38 + goldenW * 0.18);
+      if (bloomIntensity > 0.04) {
+        const threshold = g > 0.25 ? 0.96 : 1.24;
+        this.raytracePipeline.renderSelectiveBloom(
+          this.renderer,
+          gl,
+          this.scene,
+          this.camera,
+          bufW,
+          bufH,
+          threshold,
+          bloomIntensity,
+          () => {
+            this.water.group.visible = false;
+          },
+          () => {
+            this.water.group.visible = true;
+          },
+        );
+      }
+    }
+
+    // Project minimalist 3D landmark name tags to screen space
+    if (this.onLabelsUpdate) {
+      const canvas = this.map.getCanvas();
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const tmp = new THREE.Vector3();
+      const projected: ProjectedLabel[] = this.labelAnchors.map((a) => {
+        tmp.copy(a.pos).project(this.camera);
+        const visible =
+          tmp.z >= -1 && tmp.z <= 1 && tmp.x >= -1.05 && tmp.x <= 1.05 && tmp.y >= -1.05 && tmp.y <= 1.05;
+        return {
+          id: a.id,
+          name: a.name,
+          presetId: a.presetId,
+          x: (tmp.x * 0.5 + 0.5) * w,
+          y: (-tmp.y * 0.5 + 0.5) * h,
+          visible,
+        };
+      });
+      this.onLabelsUpdate(projected);
+    }
+
+    // Continuous smooth water ripple animation
+    this.map.triggerRepaint();
+  }
+
+  onRemove(): void {
+    // Keep scene & loaded GLBs warm across basemap setStyle swaps; full cleanup via destroy()
+  }
+
+  destroy(): void {
+    this.skyEnv?.dispose();
+    this.raytracePipeline?.dispose();
+    this.texLib?.dispose();
+    this.water.dispose();
+    this.contextWorld?.dispose();
+    this.renderer?.dispose();
+  }
+}

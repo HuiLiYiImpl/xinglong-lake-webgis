@@ -1,0 +1,167 @@
+# Group 2: 成都科创生态岛 / 独角兽岛 (Zaha Hadid Flowing Lotus-Petal Cluster — Detailed Architectural Edition)
+# 1:1 meters | Centered on OSM Pavilion 2 (2号馆, 104.10135, 30.398365); Pavilion 1 at (+26, +150), Pavilion 3 at (-92, -150)
+
+def petal(cx, cy, rx, ry, lobes, amp, phase, n=48) = [
+  (
+    cx + (rx + amp * cos(lobes * 2 * pi * i / n + phase)) * cos(2 * pi * i / n),
+    cy + (ry + amp * cos(lobes * 2 * pi * i / n + phase)) * sin(2 * pi * i / n)
+  )
+  for i in range(n)
+]
+
+def ring_pts(cx, cy, rx, ry, z, n) = [
+  (cx + rx * cos(2 * pi * i / n), cy + ry * sin(2 * pi * i / n), z)
+  for i in range(n)
+]
+
+def ring_rots(n) = [
+  (0, 0, i * 360.0 / n)
+  for i in range(n)
+]
+
+# Organic sweeping architectural landscape promenade ribbons connecting Pavilion 1 <-> Pavilion 2 <-> Pavilion 3
+promenade_12 = sheet(
+  [
+    [(12.0 + 18.0 * i / 12 - 7.5, 48.0 + 78.0 * i / 12, 0.55) for i in range(13)],
+    [(12.0 + 18.0 * i / 12 + 7.5, 48.0 + 78.0 * i / 12, 0.55) for i in range(13)]
+  ],
+  t=0.45
+)
+  | smooth(angle=45)
+  | mat("stone_light", color=(0.86, 0.86, 0.84), metallic=0.0, roughness=0.72)
+  | group("unicorn/landscape")
+
+promenade_23 = sheet(
+  [
+    [(-28.0 - 52.0 * i / 12 - 7.0, -45.0 - 78.0 * i / 12, 0.55) for i in range(13)],
+    [(-28.0 - 52.0 * i / 12 + 7.0, -45.0 - 78.0 * i / 12, 0.55) for i in range(13)]
+  ],
+  t=0.45
+)
+  | smooth(angle=45)
+  | mat("stone_light", color=(0.86, 0.86, 0.84), metallic=0.0, roughness=0.72)
+  | group("unicorn/landscape")
+
+# =========================================================================
+# PAVILION 2 (2号馆 — Iconic Double-Ring Lotus Courtyard Hub at (0, 0))
+# =========================================================================
+p2_plaza = extrude2d(petal(0, 0, 76.0, 64.0, 4, 5.5, 0.3, 56), 0.0, 1.15)
+  | smooth(angle=45)
+  | mat("stone_light", color=(0.85, 0.85, 0.83), metallic=0.0, roughness=0.74)
+  | group("unicorn/p2")
+
+# Courtyard landscaped water mirror pool inside Pavilion 2 oculus
+p2_court_ring = extrude2d(petal(0, 0, 22.0, 18.0, 5, 1.5, 0.0, 36), 1.12, 1.55, holes=[petal(0, 0, 16.5, 13.5, 5, 1.2, 0.0, 32)])
+  | mat("metal_pearl_white", color=(0.93, 0.94, 0.96), metallic=0.30, roughness=0.30)
+  | group("unicorn/p2")
+
+p2_tier1_slab = extrude2d(petal(0, 0, 66.0, 54.0, 5, 6.2, 0.0, 56), 5.6, 7.1, holes=[petal(0, 0, 26.0, 21.0, 5, 2.0, 0.0, 40)])
+  | smooth(angle=50)
+  | mat("metal_pearl_white", color=(0.93, 0.94, 0.96), metallic=0.32, roughness=0.28)
+  | group("unicorn/p2")
+p2_tier1_turf = extrude2d(petal(0, 0, 62.0, 50.0, 5, 5.4, 0.0, 48), 7.1, 7.38, holes=[petal(0, 0, 29.0, 24.0, 5, 2.0, 0.0, 36)])
+  | mat("turf_garden", color=(0.32, 0.56, 0.34), metallic=0.0, roughness=0.86)
+  | group("unicorn/p2")
+p2_rail1 = extrude2d(petal(0, 0, 65.4, 53.4, 5, 6.1, 0.0, 48), 7.1, 8.2, holes=[petal(0, 0, 65.0, 53.0, 5, 6.0, 0.0, 48)])
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("unicorn/glass")
+
+p2_tier2_slab = extrude2d(petal(3, 2, 55.0, 45.0, 5, 5.2, 0.35, 56), 11.4, 12.9, holes=[petal(2, 1, 21.0, 17.5, 5, 1.6, 0.35, 40)])
+  | smooth(angle=50)
+  | mat("metal_pearl_white", color=(0.94, 0.95, 0.97), metallic=0.34, roughness=0.26)
+  | group("unicorn/p2")
+p2_tier2_turf = extrude2d(petal(3, 2, 51.0, 41.5, 5, 4.5, 0.35, 48), 12.9, 13.18, holes=[petal(2, 1, 24.0, 20.0, 5, 1.5, 0.35, 36)])
+  | mat("turf_garden", color=(0.34, 0.58, 0.36), metallic=0.0, roughness=0.86)
+  | group("unicorn/p2")
+p2_rail2 = extrude2d(petal(3, 2, 54.4, 44.4, 5, 5.1, 0.35, 48), 12.9, 14.0, holes=[petal(3, 2, 54.0, 44.0, 5, 5.0, 0.35, 48)])
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("unicorn/glass")
+
+p2_tier3_slab = extrude2d(petal(6, 4, 43.0, 35.0, 5, 4.2, 0.70, 52), 17.2, 18.7, holes=[petal(5, 3, 15.5, 13.0, 5, 1.2, 0.70, 36)])
+  | smooth(angle=50)
+  | mat("metal_pearl_white", color=(0.95, 0.96, 0.98), metallic=0.35, roughness=0.25)
+  | group("unicorn/p2")
+p2_tier3_turf = extrude2d(petal(6, 4, 39.5, 32.0, 5, 3.6, 0.70, 44), 18.7, 18.96, holes=[petal(5, 3, 18.5, 15.5, 5, 1.1, 0.70, 32)])
+  | mat("turf_garden", color=(0.36, 0.60, 0.38), metallic=0.0, roughness=0.86)
+  | group("unicorn/p2")
+
+p2_crown_roof = extrude2d(petal(8, 5, 31.0, 25.0, 5, 3.0, 1.05, 48), 23.0, 24.6, holes=[petal(7, 4, 9.5, 8.0, 5, 0.8, 1.05, 32)])
+  | smooth(angle=50)
+  | mat("metal_pearl_white", color=(0.95, 0.96, 0.98), metallic=0.38, roughness=0.24)
+  | group("unicorn/p2")
+
+# Sculptural central domed skylight lantern crowning Pavilion 2
+p2_skylight = sphere(9.2) | scale(1.1, 0.92, 0.35) | move(7, 4, 24.2)
+  | mat("glass_curtain_cyan", color=(0.64, 0.84, 0.94, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true)
+  | group("unicorn/glass")
+
+p2_glass_1 = extrude2d(petal(0, 0, 59.5, 48.5, 5, 5.2, 0.0, 48), 1.05, 5.7, holes=[petal(0, 0, 58.6, 47.6, 5, 5.1, 0.0, 48)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+p2_glass_2 = extrude2d(petal(3, 2, 49.5, 40.5, 5, 4.4, 0.35, 48), 7.05, 11.5, holes=[petal(3, 2, 48.6, 39.6, 5, 4.3, 0.35, 48)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+p2_glass_3 = extrude2d(petal(6, 4, 38.5, 31.2, 5, 3.4, 0.70, 44), 12.85, 17.3, holes=[petal(6, 4, 37.6, 30.3, 5, 3.3, 0.70, 44)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+p2_glass_4 = extrude2d(petal(8, 5, 27.5, 22.0, 5, 2.4, 1.05, 40), 18.65, 23.1, holes=[petal(8, 5, 26.7, 21.2, 5, 2.3, 1.05, 40)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+
+p2_glow_1 = extrude2d(petal(0, 0, 54.0, 43.5, 5, 4.6, 0.0, 40), 1.4, 5.4, holes=[petal(0, 0, 31.0, 25.0, 5, 2.2, 0.0, 32)]) | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.80, 0.46), emissive_strength=1.5, roughness=0.45) | group("unicorn/glow")
+p2_glow_2 = extrude2d(petal(3, 2, 44.5, 36.0, 5, 3.8, 0.35, 40), 7.4, 11.2, holes=[petal(2, 1, 25.0, 20.5, 5, 1.8, 0.35, 32)]) | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.80, 0.46), emissive_strength=1.5, roughness=0.45) | group("unicorn/glow")
+p2_glow_3 = extrude2d(petal(6, 4, 34.0, 27.5, 5, 3.0, 0.70, 36), 13.2, 17.0, holes=[petal(5, 3, 19.0, 15.8, 5, 1.4, 0.70, 28)]) | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.80, 0.46), emissive_strength=1.6, roughness=0.45) | group("unicorn/glow")
+p2_glow_4 = extrude2d(petal(8, 5, 23.5, 18.8, 5, 2.0, 1.05, 32), 19.0, 22.8, holes=[petal(7, 4, 12.5, 10.5, 5, 1.0, 1.05, 24)]) | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.80, 0.46), emissive_strength=1.7, roughness=0.45) | group("unicorn/glow")
+
+_ufin = box(0.55, 0.16, 4.55, z0=0) | mat("metal_mullion_silver", color=(0.78, 0.81, 0.85), metallic=0.90, roughness=0.25)
+inst(_ufin, at=ring_pts(0, 0, 60.0, 49.0, 1.1, 44), rot=ring_rots(44), name="p2_fin1", group="unicorn/frame")
+inst(_ufin, at=ring_pts(3, 2, 50.0, 41.0, 7.1, 36), rot=ring_rots(36), name="p2_fin2", group="unicorn/frame")
+inst(_ufin, at=ring_pts(6, 4, 39.0, 31.6, 12.9, 30), rot=ring_rots(30), name="p2_fin3", group="unicorn/frame")
+inst(_ufin, at=ring_pts(8, 5, 27.8, 22.4, 18.7, 24), rot=ring_rots(24), name="p2_fin4", group="unicorn/frame")
+
+# Botanical terrace trees dotted organically along Pavilion 2 green lotus ledges
+_tree_crown = sphere(2.4) | scale(1.0, 1.0, 0.85) | move(0, 0, 3.2) | add(cyl(0.24, 2.2, segs=8, z0=0.0)) | mat("turf_garden", color=(0.24, 0.48, 0.28), metallic=0.0, roughness=0.88)
+inst(_tree_crown, at=ring_pts(0, 0, 58.0, 47.0, 7.3, 10), name="p2_tree1", group="unicorn/landscape")
+inst(_tree_crown, at=ring_pts(3, 2, 47.0, 38.0, 13.1, 8), name="p2_tree2", group="unicorn/landscape")
+
+# =========================================================================
+# PAVILION 1 (1号馆 — Startup Hero Lotus Exhibition Center at (+26, +150))
+# =========================================================================
+p1_plaza = extrude2d(petal(26, 150, 39.0, 35.0, 4, 3.5, 0.4, 48), 0.0, 1.15) | smooth(angle=45) | mat("stone_light", color=(0.85, 0.85, 0.83), metallic=0.0, roughness=0.74) | group("unicorn/p1")
+p1_slab1 = extrude2d(petal(26, 150, 33.0, 30.0, 5, 4.0, 0.2, 48), 6.0, 7.5) | smooth(angle=50) | mat("metal_pearl_white", color=(0.94, 0.95, 0.97), metallic=0.34, roughness=0.26) | group("unicorn/p1")
+p1_turf1 = extrude2d(petal(26, 150, 30.0, 27.0, 5, 3.4, 0.2, 44), 7.5, 7.78) | mat("turf_garden", color=(0.33, 0.57, 0.35), metallic=0.0, roughness=0.86) | group("unicorn/p1")
+p1_slab2 = extrude2d(petal(26, 150, 26.0, 23.5, 5, 3.2, 0.65, 48), 12.6, 14.1) | smooth(angle=50) | mat("metal_pearl_white", color=(0.95, 0.96, 0.98), metallic=0.35, roughness=0.25) | group("unicorn/p1")
+p1_turf2 = extrude2d(petal(26, 150, 23.2, 20.8, 5, 2.7, 0.65, 40), 14.1, 14.36) | mat("turf_garden", color=(0.35, 0.59, 0.37), metallic=0.0, roughness=0.86) | group("unicorn/p1")
+p1_crown = extrude2d(petal(26, 150, 19.5, 17.5, 5, 2.4, 1.1, 44), 19.5, 21.3, holes=[petal(26, 150, 7.0, 6.5, 5, 0.5, 1.1, 28)]) | smooth(angle=50) | mat("metal_pearl_white", color=(0.96, 0.97, 0.99), metallic=0.38, roughness=0.22) | group("unicorn/p1")
+p1_skylight = sphere(6.8) | scale(1.05, 0.95, 0.36) | move(26, 150, 21.0) | mat("glass_curtain_cyan", color=(0.64, 0.84, 0.94, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+
+p1_glass1 = extrude2d(petal(26, 150, 28.5, 26.0, 5, 3.2, 0.2, 44), 1.05, 6.1, holes=[petal(26, 150, 27.7, 25.2, 5, 3.1, 0.2, 44)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+p1_glass2 = extrude2d(petal(26, 150, 22.0, 19.8, 5, 2.6, 0.65, 40), 7.45, 12.7, holes=[petal(26, 150, 21.2, 19.0, 5, 2.5, 0.65, 40)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+p1_glass3 = extrude2d(petal(26, 150, 16.0, 14.4, 5, 1.8, 1.1, 36), 14.05, 19.6, holes=[petal(26, 150, 15.2, 13.6, 5, 1.7, 1.1, 36)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+
+p1_glow = extrude2d(petal(26, 150, 23.0, 21.0, 5, 2.5, 0.2, 36), 1.5, 5.7)
+  | add(extrude2d(petal(26, 150, 17.5, 15.8, 5, 2.0, 0.65, 32), 7.8, 12.3))
+  | add(extrude2d(petal(26, 150, 12.5, 11.2, 5, 1.4, 1.1, 28), 14.4, 19.2))
+  | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.82, 0.48), emissive_strength=1.7, roughness=0.42)
+  | group("unicorn/glow")
+
+_ufin_tall = box(0.52, 0.16, 5.1, z0=0) | mat("metal_mullion_silver", color=(0.78, 0.81, 0.85), metallic=0.90, roughness=0.25)
+inst(_ufin_tall, at=ring_pts(26, 150, 29.0, 26.4, 1.1, 30), rot=ring_rots(30), name="p1_fin1", group="unicorn/frame")
+inst(_ufin_tall, at=ring_pts(26, 150, 22.4, 20.2, 7.5, 24), rot=ring_rots(24), name="p1_fin2", group="unicorn/frame")
+inst(_tree_crown, at=ring_pts(26, 150, 27.5, 25.0, 7.6, 6), name="p1_tree", group="unicorn/landscape")
+
+# =========================================================================
+# PAVILION 3 (3号馆 — Waterfront Curved Lotus Pavilion at (-92, -150))
+# =========================================================================
+p3_plaza = extrude2d(petal(-92, -150, 49.0, 37.0, 3, 4.2, 0.8, 48), 0.0, 1.15) | smooth(angle=45) | mat("stone_light", color=(0.85, 0.85, 0.83), metallic=0.0, roughness=0.74) | group("unicorn/p3")
+p3_slab1 = extrude2d(petal(-92, -150, 42.0, 31.0, 4, 4.0, 0.4, 48), 5.8, 7.3) | smooth(angle=50) | mat("metal_pearl_white", color=(0.94, 0.95, 0.97), metallic=0.34, roughness=0.26) | group("unicorn/p3")
+p3_turf1 = extrude2d(petal(-92, -150, 38.5, 28.0, 4, 3.5, 0.4, 44), 7.3, 7.58) | mat("turf_garden", color=(0.33, 0.57, 0.35), metallic=0.0, roughness=0.86) | group("unicorn/p3")
+p3_slab2 = extrude2d(petal(-88, -148, 32.0, 24.0, 4, 3.2, 0.9, 44), 11.8, 13.3) | smooth(angle=50) | mat("metal_pearl_white", color=(0.95, 0.96, 0.98), metallic=0.35, roughness=0.25) | group("unicorn/p3")
+p3_turf2 = extrude2d(petal(-88, -148, 28.8, 21.5, 4, 2.8, 0.9, 40), 13.3, 13.56) | mat("turf_garden", color=(0.35, 0.59, 0.37), metallic=0.0, roughness=0.86) | group("unicorn/p3")
+p3_crown = extrude2d(petal(-85, -146, 22.5, 17.5, 4, 2.2, 1.3, 40), 17.6, 19.2) | smooth(angle=50) | mat("metal_pearl_white", color=(0.96, 0.97, 0.99), metallic=0.38, roughness=0.24) | group("unicorn/p3")
+
+p3_glass1 = extrude2d(petal(-92, -150, 37.0, 27.2, 4, 3.4, 0.4, 44), 1.05, 5.9, holes=[petal(-92, -150, 36.2, 26.4, 4, 3.3, 0.4, 44)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+p3_glass2 = extrude2d(petal(-88, -148, 28.0, 21.0, 4, 2.6, 0.9, 40), 7.25, 11.9, holes=[petal(-88, -148, 27.2, 20.2, 4, 2.5, 0.9, 40)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+p3_glass3 = extrude2d(petal(-85, -146, 19.0, 14.5, 4, 1.8, 1.3, 36), 13.25, 17.7, holes=[petal(-85, -146, 18.2, 13.7, 4, 1.7, 1.3, 36)]) | smooth(angle=55) | mat("glass_curtain_cyan", color=(0.56, 0.78, 0.88, 0.44), metallic=0.10, roughness=0.05, alpha=0.44, double_sided=true) | group("unicorn/glass")
+
+p3_glow = extrude2d(petal(-92, -150, 31.5, 23.0, 4, 2.8, 0.4, 36), 1.4, 5.5)
+  | add(extrude2d(petal(-88, -148, 23.5, 17.5, 4, 2.1, 0.9, 32), 7.6, 11.5))
+  | add(extrude2d(petal(-85, -146, 15.5, 11.8, 4, 1.4, 1.3, 28), 13.6, 17.3))
+  | mat("glow_warm_ivory", color=(1.0, 0.92, 0.74), emissive=(1.0, 0.80, 0.46), emissive_strength=1.6, roughness=0.44)
+  | group("unicorn/glow")
+
+inst(_ufin, at=ring_pts(-92, -150, 37.5, 27.6, 1.1, 28), rot=ring_rots(28), name="p3_fin1", group="unicorn/frame")
+inst(_ufin, at=ring_pts(-88, -148, 28.4, 21.4, 7.3, 22), rot=ring_rots(22), name="p3_fin2", group="unicorn/frame")
+inst(_tree_crown, at=ring_pts(-92, -150, 34.0, 25.0, 7.4, 6), name="p3_tree", group="unicorn/landscape")

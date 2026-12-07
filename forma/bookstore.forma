@@ -1,0 +1,197 @@
+# Group 1: 中信 / 浮响书店 (Xinglong Lake Underwater Bookstore — Detailed Architectural Edition)
+# 1:1 meters | X: -20..+20 (40m along SW-NE shore), Y: -6..+6 (12m, +Y faces NW into lake), Z: 0 = waterline
+
+def rz(u, v) = 3.0 + 4.2 * u + 3.8 * v + 5.0 * u * v - 1.07 * sin(pi * u) * (0.4 + 0.6 * v)
+
+# 1. Doubly-curved titanium-zinc "book fallen from the sky" roof (3m -> 7.5m -> 16m)
+roof_zinc = sheet(
+  [[(-20.8 + 41.6 * i / 20, -6.7 + 13.4 * j / 6, rz(i / 20, j / 6)) for i in range(21)] for j in range(7)],
+  t=0.34
+)
+  | smooth(angle=55)
+  | mat("metal_titanium_zinc", color=(0.55, 0.58, 0.62), metallic=0.82, roughness=0.30)
+  | group("bookstore/roof")
+
+# Warm cedar acoustic soffit directly under curved roof
+roof_soffit = sheet(
+  [[(-20.5 + 41.0 * i / 16, -6.4 + 12.8 * j / 5, rz(i / 16, j / 5) - 0.36) for i in range(17)] for j in range(6)],
+  t=0.14
+)
+  | smooth(angle=55)
+  | mat("wood_cedar", color=(0.66, 0.48, 0.30), metallic=0.0, roughness=0.66)
+  | group("bookstore/roof")
+
+# Crisp perimeter dark-bronze roof fascia beams along all 4 curved eaves
+fascia_lake = tube([(-20.8 + 41.6 * i / 16, 6.7, rz(i / 16, 1.0)) for i in range(17)], r=0.19) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.21), metallic=0.88, roughness=0.30) | group("bookstore/roof")
+fascia_land = tube([(-20.8 + 41.6 * i / 16, -6.7, rz(i / 16, 0.0)) for i in range(17)], r=0.19) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.21), metallic=0.88, roughness=0.30) | group("bookstore/roof")
+fascia_west = tube([(-20.8, -6.7 + 13.4 * j / 8, rz(0.0, j / 8)) for j in range(9)], r=0.19) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.21), metallic=0.88, roughness=0.30) | group("bookstore/roof")
+fascia_east = tube([(20.8, -6.7 + 13.4 * j / 8, rz(1.0, j / 8)) for j in range(9)], r=0.19) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.21), metallic=0.88, roughness=0.30) | group("bookstore/roof")
+
+# 9 finely-spaced standing-seam titanium-zinc ribs sweeping across the curved roof page
+rib_0 = tube([(-20.6 + 41.2 * i / 16, -5.4, rz(i / 16, 0.10) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+rib_1 = tube([(-20.6 + 41.2 * i / 16, -4.05, rz(i / 16, 0.20) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+rib_2 = tube([(-20.6 + 41.2 * i / 16, -2.7, rz(i / 16, 0.30) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+rib_3 = tube([(-20.6 + 41.2 * i / 16, -1.35, rz(i / 16, 0.40) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+rib_4 = tube([(-20.6 + 41.2 * i / 16, 0.0, rz(i / 16, 0.50) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+rib_5 = tube([(-20.6 + 41.2 * i / 16, 1.35, rz(i / 16, 0.60) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+rib_6 = tube([(-20.6 + 41.2 * i / 16, 2.7, rz(i / 16, 0.70) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+rib_7 = tube([(-20.6 + 41.2 * i / 16, 4.05, rz(i / 16, 0.80) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+rib_8 = tube([(-20.6 + 41.2 * i / 16, 5.4, rz(i / 16, 0.90) + 0.20) for i in range(17)], r=0.065) | mat("metal_mullion_dark", color=(0.24, 0.26, 0.29), metallic=0.86, roughness=0.32) | group("bookstore/roof")
+
+# 2. Sunken underwater concrete foundation basin (-1.55m -> -1.05m) & landscaped lakeside entrance deck
+sunken_slab = box(39.8, 11.5, 0.50, at=(0, 0.1, -1.35))
+  | mat("concrete_dark", color=(0.24, 0.26, 0.28), metallic=0.05, roughness=0.82)
+  | group("bookstore/base")
+
+submerged_curb = box(39.8, 0.48, 0.36, at=(0, 5.56, -1.08))
+  | mat("concrete_dark", color=(0.20, 0.22, 0.24), metallic=0.05, roughness=0.80)
+  | group("bookstore/base")
+
+# Stepped travertine stone entry plaza + warm teak waterfront reading deck on landside
+land_terrace = box(44.5, 5.4, 0.56, at=(0, -7.9, -0.14))
+  | bevel(vertical, 0.4, segs=2)
+  | mat("stone_light", color=(0.82, 0.80, 0.76), metallic=0.0, roughness=0.78)
+  | group("bookstore/base")
+
+land_deck_wood = box(38.0, 2.8, 0.16, at=(0, -6.7, 0.16))
+  | mat("wood_teak", color=(0.58, 0.42, 0.28), metallic=0.0, roughness=0.70)
+  | group("bookstore/base")
+
+# Entrance stone stepping blocks & low planter curb
+_step_stone = box(2.4, 1.0, 0.14, z0=0.14) | mat("stone_light", color=(0.84, 0.82, 0.78), metallic=0.0, roughness=0.76)
+inst(_step_stone, at=[(-14.0, -9.8, 0), (-10.8, -9.8, 0), (-7.6, -9.8, 0), (8.0, -9.8, 0), (11.2, -9.8, 0)], name="entry_stone", group="bookstore/base")
+
+# 3. Layer 1 Glazing — Exact curved-top physical clear glass walls (lake side plunges 1.05m underwater!)
+glass_lake = sheet(
+  [
+    [(-19.4 + 38.8 * i / 20, 5.55, -1.08) for i in range(21)],
+    [(-19.4 + 38.8 * i / 20, 5.55, rz((0.027 + 0.946 * i / 20), 0.93) - 0.34) for i in range(21)]
+  ],
+  t=0.07
+)
+  | mat("glass_bookstore", color=(0.74, 0.88, 0.92, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true)
+  | group("bookstore/glass")
+
+glass_land = sheet(
+  [
+    [(-19.4 + 38.8 * i / 20, -5.35, 0.05) for i in range(21)],
+    [(-19.4 + 38.8 * i / 20, -5.35, rz((0.027 + 0.946 * i / 20), 0.08) - 0.34) for i in range(21)]
+  ],
+  t=0.07
+)
+  | mat("glass_bookstore", color=(0.74, 0.88, 0.92, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true)
+  | group("bookstore/glass")
+
+glass_west = sheet(
+  [
+    [(-19.4, -5.35 + 10.9 * j / 8, 0.05 - 1.13 * j / 8) for j in range(9)],
+    [(-19.4, -5.35 + 10.9 * j / 8, rz(0.027, 0.08 + 0.85 * j / 8) - 0.34) for j in range(9)]
+  ],
+  t=0.07
+)
+  | mat("glass_bookstore", color=(0.74, 0.88, 0.92, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true)
+  | group("bookstore/glass")
+
+glass_east = sheet(
+  [
+    [(19.4, -5.35 + 10.9 * j / 8, 0.05 - 1.13 * j / 8) for j in range(9)],
+    [(19.4, -5.35 + 10.9 * j / 8, rz(0.973, 0.08 + 0.85 * j / 8) - 0.34) for j in range(9)]
+  ],
+  t=0.07
+)
+  | mat("glass_bookstore", color=(0.74, 0.88, 0.92, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true)
+  | group("bookstore/glass")
+
+# 4. Layer 2 Structure — Real 3D extruded dark-bronze mullions & transoms on ALL 4 facades
+def mul_lake(i) = box(0.11, 0.25, rz(0.027 + 0.946 * i / 16, 0.93) + 0.78, at=(-19.4 + 38.8 * i / 16, 5.56, (rz(0.027 + 0.946 * i / 16, 0.93) - 1.44) / 2))
+mullions_lake = mul_lake(0) | add(mul_lake(1)) | add(mul_lake(2)) | add(mul_lake(3)) | add(mul_lake(4)) | add(mul_lake(5)) | add(mul_lake(6)) | add(mul_lake(7)) | add(mul_lake(8)) | add(mul_lake(9)) | add(mul_lake(10)) | add(mul_lake(11)) | add(mul_lake(12)) | add(mul_lake(13)) | add(mul_lake(14)) | add(mul_lake(15)) | add(mul_lake(16))
+  | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32)
+  | group("bookstore/frame")
+
+def mul_land(i) = box(0.11, 0.22, rz(0.027 + 0.946 * i / 16, 0.08) - 0.32, at=(-19.4 + 38.8 * i / 16, -5.36, (rz(0.027 + 0.946 * i / 16, 0.08) - 0.32) / 2))
+mullions_land = mul_land(0) | add(mul_land(1)) | add(mul_land(2)) | add(mul_land(3)) | add(mul_land(4)) | add(mul_land(5)) | add(mul_land(6)) | add(mul_land(7)) | add(mul_land(8)) | add(mul_land(9)) | add(mul_land(10)) | add(mul_land(11)) | add(mul_land(12)) | add(mul_land(13)) | add(mul_land(14)) | add(mul_land(15)) | add(mul_land(16))
+  | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32)
+  | group("bookstore/frame")
+
+# East & West gable mullions + horizontal transoms
+def mul_east(j) = box(0.22, 0.11, rz(0.973, 0.08 + 0.85 * j / 4) + 0.4, at=(19.4, -5.35 + 10.9 * j / 4, (rz(0.973, 0.08 + 0.85 * j / 4) - 1.1) / 2))
+mullions_east = mul_east(1) | add(mul_east(2)) | add(mul_east(3))
+  | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32)
+  | group("bookstore/frame")
+
+def mul_west(j) = box(0.22, 0.11, rz(0.027, 0.08 + 0.85 * j / 4) + 0.4, at=(-19.4, -5.35 + 10.9 * j / 4, (rz(0.027, 0.08 + 0.85 * j / 4) - 1.1) / 2))
+mullions_west = mul_west(1) | add(mul_west(2)) | add(mul_west(3))
+  | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32)
+  | group("bookstore/frame")
+
+# Horizontal transoms
+transom_water = box(39.0, 0.25, 0.15, at=(0, 5.56, 0.08)) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+transom_mid1 = box(39.0, 0.22, 0.12, at=(0, 5.56, 2.8)) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+transom_mid2 = box(39.0, 0.22, 0.12, at=(0, 5.56, 5.6)) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+transom_high = box(20.0, 0.22, 0.12, at=(9.4, 5.56, 8.8)) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+transom_top = box(9.5, 0.22, 0.12, at=(14.6, 5.56, 12.0)) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+transom_e1 = box(0.22, 10.9, 0.12, at=(19.4, 0.1, 2.8)) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+transom_e2 = box(0.22, 10.9, 0.12, at=(19.4, 0.1, 6.0)) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+
+header_lake = tube([(-19.4 + 38.8 * i / 16, 5.56, rz(0.027 + 0.946 * i / 16, 0.93) - 0.35) for i in range(17)], r=0.11) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+header_land = tube([(-19.4 + 38.8 * i / 16, -5.36, rz(0.027 + 0.946 * i / 16, 0.08) - 0.35) for i in range(17)], r=0.10) | mat("metal_mullion_dark", color=(0.16, 0.17, 0.19), metallic=0.86, roughness=0.32) | group("bookstore/frame")
+
+# Interior slender steel roof columns
+col_0 = cyl(0.15, 6.2, segs=12, at=(-12.0, 1.5, 1.9)) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.21), metallic=0.88, roughness=0.30) | group("bookstore/frame")
+col_1 = cyl(0.15, 8.0, segs=12, at=(-2.0, 1.5, 2.8)) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.21), metallic=0.88, roughness=0.30) | group("bookstore/frame")
+col_2 = cyl(0.16, 10.4, segs=12, at=(8.0, 1.5, 4.0)) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.21), metallic=0.88, roughness=0.30) | group("bookstore/frame")
+col_3 = cyl(0.18, 13.4, segs=12, at=(16.5, 2.5, 5.5)) | mat("metal_mullion_dark", color=(0.18, 0.19, 0.21), metallic=0.88, roughness=0.30) | group("bookstore/frame")
+
+# 5. Layer 3 Detailed Interior — Sunken steps, reading desks, birch bookshelves, mezzanine, stairs & pendant lamps
+step_1 = box(35.0, 1.3, 0.36, at=(-0.5, 4.1, -0.92)) | mat("wood_cedar", color=(0.72, 0.54, 0.34), metallic=0.0, roughness=0.65) | group("bookstore/interior")
+step_2 = box(35.0, 1.3, 0.72, at=(-0.5, 2.9, -0.74)) | mat("wood_cedar", color=(0.70, 0.52, 0.33), metallic=0.0, roughness=0.65) | group("bookstore/interior")
+step_3 = box(35.0, 1.3, 1.08, at=(-0.5, 1.7, -0.56)) | mat("wood_cedar", color=(0.68, 0.50, 0.31), metallic=0.0, roughness=0.65) | group("bookstore/interior")
+step_4 = box(35.0, 1.4, 1.44, at=(-0.5, 0.4, -0.38)) | mat("wood_cedar", color=(0.66, 0.48, 0.30), metallic=0.0, roughness=0.65) | group("bookstore/interior")
+main_floor = box(38.0, 5.2, 1.65, at=(0, -2.7, -0.28)) | mat("wood_cedar", color=(0.74, 0.58, 0.38), metallic=0.0, roughness=0.62) | group("bookstore/interior")
+
+# Staggered birch bookcases + reading tables along the lakeside gallery
+_shelf_low = box(0.45, 2.8, 2.4, z0=0.55) | mat("wood_birch", color=(0.80, 0.66, 0.46), metallic=0.0, roughness=0.60)
+inst(_shelf_low, at=[(-16.0 + i * 3.4, -2.4, 0) for i in range(5)], name="shelf_low", group="bookstore/interior")
+
+_shelf_tall = box(0.48, 3.2, 3.6, z0=0.55) | mat("wood_birch", color=(0.80, 0.66, 0.46), metallic=0.0, roughness=0.60)
+inst(_shelf_tall, at=[(2.0 + i * 3.2, -2.4, 0) for i in range(6)], name="shelf_tall", group="bookstore/interior")
+
+# Reading tables with subtle tabletop lamps facing the underwater glass
+_table_top = box(2.4, 0.95, 0.08, z0=0.38) | add(box(0.10, 0.85, 0.72, at=(-1.0, 0, 0.02))) | add(box(0.10, 0.85, 0.72, at=(1.0, 0, 0.02))) | mat("wood_birch", color=(0.82, 0.68, 0.48), metallic=0.0, roughness=0.55)
+inst(_table_top, at=[(-11.0 + i * 5.2, 2.9, 0.0) for i in range(6)], name="reading_table", group="bookstore/interior")
+
+# Second-floor reading mezzanine + frameless glass balustrade + open-riser birch staircase
+mezzanine = box(14.5, 4.4, 0.34, at=(11.2, -0.8, 3.15))
+  | mat("wood_cedar", color=(0.68, 0.50, 0.32), metallic=0.0, roughness=0.64)
+  | group("bookstore/interior")
+
+mezz_rail = box(14.5, 0.06, 1.05, at=(11.2, 1.38, 3.85))
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("bookstore/glass")
+
+_stair_tread = box(0.42, 1.6, 0.12, z0=0) | mat("wood_birch", color=(0.80, 0.65, 0.45), metallic=0.0, roughness=0.60)
+inst(_stair_tread, at=[(0.4 + i * 0.46, -0.8, 0.72 + i * 0.30) for i in range(8)], name="mezz_stair", group="bookstore/interior")
+
+_mezz_shelf = box(0.38, 2.0, 2.0, z0=3.32) | mat("wood_birch", color=(0.82, 0.68, 0.48), metallic=0.0, roughness=0.58)
+inst(_mezz_shelf, at=[(6.4 + i * 3.4, -1.0, 0) for i in range(4)], name="mezz_shelf", group="bookstore/interior")
+
+# Hanging architectural warm amber pendant lanterns descending over the sunken steps
+_pendant = cyl(0.28, 0.38, segs=12, z0=0) | mat("glow_warm_amber", color=(1.0, 0.90, 0.68), emissive=(1.0, 0.80, 0.44), emissive_strength=2.2, roughness=0.35)
+inst(_pendant, at=[(-12.0 + i * 4.8, 2.6, 3.2 + i * 0.75) for i in range(7)], name="pendant_lamp", group="bookstore/glow")
+
+# Warm glowing amber bookshelf cores & underwater step light strips
+glow_spine = box(33.0, 0.85, 1.8, at=(0.5, -3.5, 1.45))
+  | mat("glow_warm_amber", color=(1.0, 0.84, 0.54), emissive=(1.0, 0.72, 0.34), emissive_strength=1.8, roughness=0.4)
+  | group("bookstore/glow")
+
+glow_mezz = box(12.0, 0.65, 1.65, at=(11.8, -1.0, 4.35))
+  | mat("glow_warm_amber", color=(1.0, 0.84, 0.54), emissive=(1.0, 0.72, 0.34), emissive_strength=1.8, roughness=0.4)
+  | group("bookstore/glow")
+
+glow_underwater_strip = box(34.0, 0.24, 0.18, at=(-0.5, 4.78, -0.76))
+  | mat("glow_warm_amber", color=(1.0, 0.88, 0.60), emissive=(1.0, 0.78, 0.40), emissive_strength=2.4, roughness=0.35)
+  | group("bookstore/glow")
+
+glow_step_strip = box(34.0, 0.20, 0.14, at=(-0.5, 2.30, -0.02))
+  | mat("glow_warm_amber", color=(1.0, 0.88, 0.60), emissive=(1.0, 0.78, 0.40), emissive_strength=2.1, roughness=0.35)
+  | group("bookstore/glow")
