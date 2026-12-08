@@ -1,6 +1,9 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
+import './ui/dashboard.css';
 import maplibregl from 'maplibre-gl';
+import { DroneSimulationEngine } from './drone/simulation';
+import { localXZToLngLat } from './geo/coords';
 import { CAMERA_PRESETS } from './geo/landmarks';
 import {
   DEFAULT_ATMOSPHERE_SETTINGS,
@@ -12,7 +15,8 @@ import {
 import { computeChengduSolar } from './lighting/solar';
 import { enhanceBasemapLayers, getBasemapStyle, syncBasemapSolarTint } from './map/basemaps';
 import { XinglongThreeLayer } from './scene/XinglongLayer';
-import { createMinimalHud } from './ui/hud';
+import { createDroneDashboard } from './ui/dashboard';
+import { createSceneDock } from './ui/sceneDock';
 
 function rgbToHex([r, g, b]: [number, number, number]): string {
   const c = (v: number) =>
@@ -128,9 +132,57 @@ async function bootstrap(): Promise<void> {
 
   const hudRoot = document.getElementById('hud-root')!;
   const labelsLayer = document.getElementById('labels-layer')!;
+  const dashboardRoot = document.getElementById('dashboard-root')!;
 
-  const hud = createMinimalHud(hudRoot, labelsLayer, currentHours, currentBasemap, {
+  const droneEngine = new DroneSimulationEngine();
+  let trackingDroneId: string | null = null;
+  let lastTrackFrameMs = performance.now();
+
+  const stopTracking = () => {
+    if (!trackingDroneId) return;
+    trackingDroneId = null;
+    syncDashboard();
+  };
+
+  const flyToXZ = (xz: [number, number], zoom = 16.3, duration = 1200) => {
+    stopTracking();
+    const [lng, lat] = localXZToLngLat(xz[0], xz[1]);
+    map.flyTo({
+      center: [lng, lat],
+      zoom: Math.max(map.getZoom(), zoom),
+      pitch: Math.max(map.getPitch(), 58),
+      duration,
+      essential: true,
+      curve: 1.25,
+    });
+  };
+
+  const focusDrone = (droneId: string, enableTrack = false) => {
+    const pos = droneEngine.getDronePosition(droneId);
+    if (!pos) return;
+    const [lng, lat] = localXZToLngLat(pos[0], pos[2]);
+    trackingDroneId = null;
+    map.flyTo({
+      center: [lng, lat],
+      zoom: Math.max(16.15, Math.min(17.2, map.getZoom() < 15.8 ? 16.35 : map.getZoom())),
+      pitch: 60,
+      duration: 1050,
+      essential: true,
+      curve: 1.2,
+    });
+    if (enableTrack) {
+      map.once('moveend', () => {
+        if (droneEngine.getSelectedDroneId() === droneId) {
+          trackingDroneId = droneId;
+          syncDashboard();
+        }
+      });
+    }
+  };
+
+  const dock = createSceneDock(hudRoot, labelsLayer, currentHours, currentBasemap, {
     onSelectPreset(presetId) {
+      stopTracking();
       const p = CAMERA_PRESETS.find((item) => item.id === presetId);
       if (!p) return;
       map.flyTo({
@@ -147,6 +199,7 @@ async function bootstrap(): Promise<void> {
       currentHours = hours;
       currentSolar = computeChengduSolar(hours);
       threeLayer.setSolar(currentSolar);
+      dashboard.setCurrentHour(hours);
       applyMapAtmosphere(map, currentSolar, currentBasemap, currentAtmosphere, map.getZoom());
       syncBasemapSolarTint(map, currentBasemap, currentSolar);
 
@@ -154,22 +207,22 @@ async function bootstrap(): Promise<void> {
       // (Preserves Satellite mode if the user explicitly selected Esri satellite imagery)
       if (!currentSolar.isDarkTheme && currentBasemap === 'dark') {
         currentBasemap = 'positron';
-        hud.setBasemap('positron');
+        dock.setBasemap('positron');
         threeLayer.setBasemap('positron');
         map.setStyle(getBasemapStyle('positron'), { diff: false });
       } else if (currentSolar.isDarkTheme && currentBasemap === 'positron') {
         currentBasemap = 'dark';
-        hud.setBasemap('dark');
+        dock.setBasemap('dark');
         threeLayer.setBasemap('dark');
         map.setStyle(getBasemapStyle('dark'), { diff: false });
       }
-      hud.setDarkTheme(currentBasemap === 'dark' || currentSolar.isDarkTheme);
+      dock.setDarkTheme(currentBasemap === 'dark' || currentSolar.isDarkTheme);
     },
     onBasemapChange(mode) {
       if (mode === currentBasemap) return;
       currentBasemap = mode;
       threeLayer.setBasemap(mode);
-      hud.setDarkTheme(mode === 'dark' || currentSolar.isDarkTheme);
+      dock.setDarkTheme(mode === 'dark' || currentSolar.isDarkTheme);
       map.setStyle(getBasemapStyle(mode), { diff: false });
     },
     onToggleRaytrace(enabled) {
@@ -183,7 +236,134 @@ async function bootstrap(): Promise<void> {
     onToggleLabels() {
       map.triggerRepaint();
     },
+    onDroneLayersChange(layers) {
+      threeLayer.setDroneLayers(layers);
+    },
+    onSpeedChange(speed) {
+      droneEngine.setSpeed(speed);
+      syncDashboard();
+    },
+    onTogglePureMode(pure) {
+      dashboard.setCollapsed(pure);
+    },
+    onClickDroneTag(droneId) {
+      droneEngine.selectDrone(droneId);
+      focusDrone(droneId, false);
+      syncDashboard();
+    },
+    onEscapeClear() {
+      stopTracking();
+      droneEngine.selectDrone(null);
+      syncDashboard();
+    },
+    onZoomIn() {
+      map.zoomIn({ duration: 280 });
+    },
+    onZoomOut() {
+      map.zoomOut({ duration: 280 });
+    },
+    onResetNorth() {
+      map.easeTo({ bearing: 0, duration: 500 });
+    },
+    onToggle3D() {
+      const nextPitch = map.getPitch() > 15 ? 0 : 58;
+      map.easeTo({ pitch: nextPitch, duration: 520 });
+    },
+    onToggleFullscreen() {
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.();
+      } else {
+        void document.exitFullscreen?.();
+      }
+    },
   });
+
+  const dashboard = createDroneDashboard(dashboardRoot, currentHours, {
+    onSelectDrone(droneId, shouldFocus) {
+      droneEngine.selectDrone(droneId);
+      if (!droneId) {
+        stopTracking();
+      } else if (shouldFocus) {
+        focusDrone(droneId, false);
+      }
+      syncDashboard();
+    },
+    onToggleTrackDrone(droneId) {
+      if (trackingDroneId === droneId) {
+        stopTracking();
+      } else {
+        droneEngine.selectDrone(droneId);
+        focusDrone(droneId, true);
+        syncDashboard();
+      }
+    },
+    onFocusDrone(droneId) {
+      focusDrone(droneId, false);
+    },
+    onTriggerRTH(droneId) {
+      droneEngine.triggerRTH(droneId);
+      syncDashboard();
+    },
+    onTriggerRogueDrill() {
+      droneEngine.triggerRogueDrill();
+      flyToXZ([-820, 220], 15.6, 1200);
+      syncDashboard();
+    },
+    onDispatchIntercept() {
+      droneEngine.dispatchIntercept();
+      syncDashboard();
+    },
+    onClearRogueDrill() {
+      stopTracking();
+      droneEngine.clearRogueDrill();
+      syncDashboard();
+    },
+    onFocusXZ(xz, zoom) {
+      flyToXZ(xz, zoom ?? 16.4, 1200);
+    },
+    onToggleCollapsed(collapsed) {
+      dock.setPureMode(collapsed);
+    },
+  });
+
+  function syncDashboard(): void {
+    if (trackingDroneId && !droneEngine.getDronePosition(trackingDroneId)) {
+      trackingDroneId = null;
+    }
+    dashboard.update(droneEngine.getSnapshot(), trackingDroneId);
+  }
+
+  // Smooth Follow-Cam loop & 5Hz telemetry dashboard refresh
+  const stepFollowCam = () => {
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTrackFrameMs) * 0.001));
+    lastTrackFrameMs = now;
+    if (trackingDroneId && !document.hidden) {
+      const pos = droneEngine.getDronePosition(trackingDroneId);
+      if (pos) {
+        const [tx, ty] = localXZToLngLat(pos[0], pos[2]);
+        const cur = map.getCenter();
+        const k = 1 - Math.exp(-dt * 4.5);
+        map.jumpTo({ center: [cur.lng + (tx - cur.lng) * k, cur.lat + (ty - cur.lat) * k] });
+      } else {
+        trackingDroneId = null;
+      }
+    }
+    requestAnimationFrame(stepFollowCam);
+  };
+  requestAnimationFrame(stepFollowCam);
+  window.setInterval(() => {
+    if (!document.hidden) syncDashboard();
+  }, 200);
+  syncDashboard();
+
+  map.on('dragstart', stopTracking);
+  map.on('wheel', stopTracking);
+  map.on('touchstart', stopTracking);
+  map.on('rotate', () => dock.setBearing(map.getBearing()));
+  map.on('pitch', () => dock.setIs3D(map.getPitch() > 15));
+  dock.setBearing(map.getBearing());
+  dock.setIs3D(map.getPitch() > 15);
 
   let styleReady = false;
   let modelsReady = false;
@@ -202,14 +382,16 @@ async function bootstrap(): Promise<void> {
     geoBundle,
     currentSolar,
     currentBasemap,
-    (labels) => hud.updateLabels(labels),
+    (labels) => dock.updateLabels(labels),
     () => {
       modelsReady = true;
       tryReveal();
     },
+    droneEngine,
+    (tags) => dock.updateDroneTags(tags),
   );
 
-  hud.setDarkTheme(currentSolar.isDarkTheme);
+  dock.setDarkTheme(currentSolar.isDarkTheme);
 
   const mountSceneOnStyle = () => {
     enhanceBasemapLayers(map, currentBasemap, geoBundle.exclusions);
@@ -241,9 +423,10 @@ async function bootstrap(): Promise<void> {
   (window as unknown as Record<string, unknown>).__xinglong = {
     map,
     flyTo: (id: string) => {
+      stopTracking();
       const p = CAMERA_PRESETS.find((item) => item.id === id);
       if (p) {
-        hud.setActivePreset(id);
+        dock.setActivePreset(id);
         map.jumpTo({ center: p.center, zoom: p.zoom, pitch: p.pitch, bearing: p.bearing });
       }
     },
@@ -253,6 +436,7 @@ async function bootstrap(): Promise<void> {
       pitch?: number;
       bearing?: number;
     }) => {
+      stopTracking();
       map.jumpTo({
         center: opts.center ?? map.getCenter(),
         zoom: opts.zoom ?? map.getZoom(),
@@ -263,30 +447,52 @@ async function bootstrap(): Promise<void> {
     setTime: (h: number) => {
       currentHours = h;
       currentSolar = computeChengduSolar(h);
-      hud.setHours(h);
+      dock.setHours(h);
+      dashboard.setCurrentHour(h);
       threeLayer.setSolar(currentSolar);
       applyMapAtmosphere(map, currentSolar, currentBasemap, currentAtmosphere, map.getZoom(), true);
       syncBasemapSolarTint(map, currentBasemap, currentSolar, true);
-      hud.setDarkTheme(currentBasemap === 'dark' || currentSolar.isDarkTheme);
+      dock.setDarkTheme(currentBasemap === 'dark' || currentSolar.isDarkTheme);
     },
     setBasemap: (m: BasemapMode) => {
       currentBasemap = m;
-      hud.setBasemap(m);
+      dock.setBasemap(m);
       threeLayer.setBasemap(m);
-      hud.setDarkTheme(m === 'dark' || currentSolar.isDarkTheme);
+      dock.setDarkTheme(m === 'dark' || currentSolar.isDarkTheme);
       map.setStyle(getBasemapStyle(m), { diff: false });
     },
     setRaytrace: (enabled: boolean) => {
-      hud.setRaytrace(enabled);
+      dock.setRaytrace(enabled);
       threeLayer.setRaytrace(enabled);
     },
     setAtmosphere: (partial: Partial<AtmosphereSettings>) => {
       currentAtmosphere = { ...currentAtmosphere, ...partial };
-      hud.setAtmosphere(currentAtmosphere);
+      dock.setAtmosphere(currentAtmosphere);
       threeLayer.setAtmosphere(currentAtmosphere);
       applyMapAtmosphere(map, currentSolar, currentBasemap, currentAtmosphere, map.getZoom(), true);
     },
     getAtmosphere: () => ({ ...currentAtmosphere }),
+    selectDrone: (id: string | null) => {
+      droneEngine.selectDrone(id);
+      if (id) focusDrone(id, false);
+      syncDashboard();
+    },
+    triggerRogueDrill: () => {
+      droneEngine.triggerRogueDrill();
+      syncDashboard();
+    },
+    dispatchIntercept: () => {
+      droneEngine.dispatchIntercept();
+      syncDashboard();
+    },
+    clearRogueDrill: () => {
+      droneEngine.clearRogueDrill();
+      syncDashboard();
+    },
+    triggerRTH: (id: string) => {
+      droneEngine.triggerRTH(id);
+      syncDashboard();
+    },
   };
 }
 

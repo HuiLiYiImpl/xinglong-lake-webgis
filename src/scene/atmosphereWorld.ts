@@ -6,10 +6,12 @@ import type {
   SolarState,
   XinglongGeoBundle,
 } from '../geo/types';
+import { createCumulusCloudLayer } from './cumulusClouds';
 import { WATER_LEVEL_Y } from './water';
 
 export interface AtmosphereWorldSystem {
   group: THREE.Group;
+  setReflectionPassMode: (inReflection: boolean) => void;
   update: (
     timeSec: number,
     solar: SolarState,
@@ -246,85 +248,13 @@ const LAKE_MIST_FRAG = /* glsl */ `
   }
 `;
 
-const HIGH_CLOUD_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform vec3 uCamPos;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunColor;
-  uniform vec3 uSkyHorizon;
-  uniform float uNightGlow;
-  uniform float uGoldenW;
-  uniform float uZoom;
-  uniform float uFogIntensity;
-  uniform float uLayerIndex;
-  uniform float uPlaneY;
-
-  varying vec3 vWorldPos;
-
-  ${NOISE_GLSL}
-
-  void main() {
-    // Only visible at high altitude (zoom <= 14.85) AND cleanly fades before camera approaches cloud elevation
-    float zoomFade = smoothstep(14.85, 13.45, uZoom);
-    float camClearance = smoothstep(uPlaneY + 95.0, uPlaneY + 260.0, uCamPos.y);
-    float master = zoomFade * camClearance * clamp(uFogIntensity, 0.0, 1.5);
-    if (master < 0.005) discard;
-
-    vec3 toFrag = vWorldPos - uCamPos;
-    float camDist = length(toFrag);
-    vec3 rayDir = toFrag / max(camDist, 1e-3);
-
-    // Keep central Xinglong Lake landmark core gently clearer while framing aerial perimeter with cloud wisps
-    float rDist = length(vWorldPos.xz);
-    float centerOpening = mix(0.46, 1.0, smoothstep(350.0, 1500.0, rDist));
-    float outerFade = 1.0 - smoothstep(2900.0, 5200.0, rDist);
-    float nearCamFade = smoothstep(180.0, 560.0, camDist);
-
-    // Elongated wispy cirrus/cumulus-fractus ribbons drifting smoothly across Chengdu basin
-    vec2 drift = vec2(uTime * (0.0075 + uLayerIndex * 0.0028), -uTime * 0.0042);
-    vec2 p = vWorldPos.xz * vec2(0.00052, 0.00078) + vec2(uLayerIndex * 7.3, uLayerIndex * 3.9);
-    vec2 warp = vec2(
-      fbm3(p * 0.9 + drift * 0.65),
-      fbm3(p * 0.9 - drift * 0.55 + vec2(5.1, 11.4))
-    ) - 0.5;
-    float c1 = fbm3(p + warp * 1.35 + drift);
-    float c2 = fbm3(p * 2.35 - warp * 0.6 + drift * 1.4 + vec2(8.7, 2.9));
-    float cloud = smoothstep(0.50, 0.84, c1 * 0.70 + c2 * 0.34);
-
-    // Directional solar rim highlights along sunlit cloud edges
-    vec2 sunOff = normalize(uSunDir.xz + vec2(1e-4)) * 0.14;
-    float cSun = fbm3(p + warp * 1.35 + drift + sunOff);
-    float rim = clamp((c1 - cSun) * 2.6 + 0.5, 0.0, 1.0);
-    float sunDot = max(dot(rayDir, normalize(uSunDir)), 0.0);
-
-    vec3 dayCloud = mix(vec3(0.84, 0.90, 0.96), vec3(1.05, 1.03, 0.98), rim * 0.65 + pow(sunDot, 5.0) * 0.35);
-    vec3 goldCloud = mix(vec3(0.76, 0.52, 0.56), vec3(1.38, 0.86, 0.50), rim * 0.72 + pow(sunDot, 3.5) * 0.45);
-    vec3 nightCloud = mix(vec3(0.05, 0.09, 0.18), vec3(0.14, 0.21, 0.34), rim * 0.55);
-
-    vec3 col = mix(dayCloud, goldCloud, uGoldenW);
-    col = mix(col, nightCloud, uNightGlow);
-    col = mix(col, uSkyHorizon, 0.12);
-
-    float alpha =
-      cloud *
-      centerOpening *
-      outerFade *
-      nearCamFade *
-      master *
-      mix(0.18, 0.13, uLayerIndex) *
-      mix(1.0, 0.52, uNightGlow);
-    alpha = clamp(alpha, 0.0, 0.22);
-    if (alpha < 0.002) discard;
-
-    gl_FragColor = vec4(col, alpha);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
 export function createAtmosphereWorld(bundle: XinglongGeoBundle): AtmosphereWorldSystem {
   const group = new THREE.Group();
   group.name = 'xinglong_atmosphere_world';
+
+  const mistGroup = new THREE.Group();
+  mistGroup.name = 'lake_mist_group';
+  group.add(mistGroup);
 
   const maskInfo = createLakeMistAffinityMask(bundle, 256);
 
@@ -369,100 +299,58 @@ export function createAtmosphereWorld(bundle: XinglongGeoBundle): AtmosphereWorl
     mesh.receiveShadow = false;
     mesh.frustumCulled = false;
     mesh.renderOrder = 16;
-    group.add(mesh);
+    mistGroup.add(mesh);
   });
 
-  const cloudGeo = new THREE.PlaneGeometry(11000, 11000, 1, 1);
-  cloudGeo.rotateX(-Math.PI / 2);
+  const cumulusClouds = createCumulusCloudLayer();
+  group.add(cumulusClouds.group);
 
-  const cloudHeights = [390, 480];
-  const cloudMats: THREE.ShaderMaterial[] = [];
-  const cloudMeshes: THREE.Mesh[] = [];
-
-  cloudHeights.forEach((y, idx) => {
-    const mat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      side: THREE.DoubleSide,
-      toneMapped: true,
-      uniforms: {
-        uTime: { value: 0 },
-        uCamPos: { value: new THREE.Vector3(0, 1200, 1600) },
-        uSunDir: { value: new THREE.Vector3(0.5, 0.5, 0.5).normalize() },
-        uSunColor: { value: new THREE.Color(1.0, 0.95, 0.87) },
-        uSkyHorizon: { value: new THREE.Color(0.76, 0.88, 0.97) },
-        uNightGlow: { value: 0 },
-        uGoldenW: { value: 0 },
-        uZoom: { value: 14.12 },
-        uFogIntensity: { value: 1.0 },
-        uLayerIndex: { value: idx },
-        uPlaneY: { value: y },
-      },
-      vertexShader: WORLD_PLANE_VERT,
-      fragmentShader: HIGH_CLOUD_FRAG,
-    });
-    cloudMats.push(mat);
-
-    const mesh = new THREE.Mesh(cloudGeo, mat);
-    mesh.name = `high_cloud_veil_${idx}`;
-    mesh.position.set(0, y, 0);
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 18;
-    group.add(mesh);
-    cloudMeshes.push(mesh);
-  });
+  let inReflectionPass = false;
+  let lastMistWanted = true;
 
   return {
     group,
+    setReflectionPassMode(inReflection) {
+      inReflectionPass = inReflection;
+      // Hide low lake-surface mist in planar water mirror pass while keeping 3D sky clouds reflected!
+      mistGroup.visible = lastMistWanted && !inReflectionPass;
+    },
     update(timeSec, solar, basemap, cameraPos, zoom, settings) {
-      const active = settings.enabled && settings.fogIntensity > 0.005;
-      group.visible = active;
-      if (!active) return;
+      const mistWanted = settings.enabled && settings.fogIntensity > 0.005;
+      const cloudsWanted = settings.enabled && settings.cloudIntensity > 0.005;
+      lastMistWanted = mistWanted;
 
-      const goldenW =
-        Math.max(0, 1 - Math.abs(solar.altitudeDeg - 10) / 15) * (1 - solar.nightGlow);
-      const isDark = basemap === 'dark' ? 1.0 : 0.0;
-      const isSat = basemap === 'satellite' ? 1.0 : 0.0;
+      group.visible = mistWanted || cloudsWanted;
+      mistGroup.visible = mistWanted && !inReflectionPass;
 
-      for (const m of mistMats) {
-        m.uniforms.uTime.value = timeSec;
-        m.uniforms.uCamPos.value.copy(cameraPos);
-        m.uniforms.uSunDir.value.set(...solar.sunDir).normalize();
-        m.uniforms.uSunColor.value.setRGB(...solar.sunColor, THREE.SRGBColorSpace);
-        m.uniforms.uSkyHorizon.value.setRGB(...solar.skyHorizon, THREE.SRGBColorSpace);
-        m.uniforms.uNightGlow.value = solar.nightGlow;
-        m.uniforms.uGoldenW.value = goldenW;
-        m.uniforms.uZoom.value = zoom;
-        m.uniforms.uFogIntensity.value = settings.fogIntensity;
-        m.uniforms.uDarkBasemap.value = isDark;
-        m.uniforms.uSatBasemap.value = isSat;
+      if (mistWanted) {
+        const goldenW =
+          Math.max(0, 1 - Math.abs(solar.altitudeDeg - 10) / 15) * (1 - solar.nightGlow);
+        const isDark = basemap === 'dark' ? 1.0 : 0.0;
+        const isSat = basemap === 'satellite' ? 1.0 : 0.0;
+
+        for (const m of mistMats) {
+          m.uniforms.uTime.value = timeSec;
+          m.uniforms.uCamPos.value.copy(cameraPos);
+          m.uniforms.uSunDir.value.set(...solar.sunDir).normalize();
+          m.uniforms.uSunColor.value.setRGB(...solar.sunColor, THREE.SRGBColorSpace);
+          m.uniforms.uSkyHorizon.value.setRGB(...solar.skyHorizon, THREE.SRGBColorSpace);
+          m.uniforms.uNightGlow.value = solar.nightGlow;
+          m.uniforms.uGoldenW.value = goldenW;
+          m.uniforms.uZoom.value = zoom;
+          m.uniforms.uFogIntensity.value = settings.fogIntensity;
+          m.uniforms.uDarkBasemap.value = isDark;
+          m.uniforms.uSatBasemap.value = isSat;
+        }
       }
 
-      const showClouds = zoom < 14.9 && cameraPos.y > 490;
-      cloudMeshes.forEach((mesh, idx) => {
-        mesh.visible = showClouds;
-        if (!showClouds) return;
-        const m = cloudMats[idx];
-        m.uniforms.uTime.value = timeSec;
-        m.uniforms.uCamPos.value.copy(cameraPos);
-        m.uniforms.uSunDir.value.set(...solar.sunDir).normalize();
-        m.uniforms.uSunColor.value.setRGB(...solar.sunColor, THREE.SRGBColorSpace);
-        m.uniforms.uSkyHorizon.value.setRGB(...solar.skyHorizon, THREE.SRGBColorSpace);
-        m.uniforms.uNightGlow.value = solar.nightGlow;
-        m.uniforms.uGoldenW.value = goldenW;
-        m.uniforms.uZoom.value = zoom;
-        m.uniforms.uFogIntensity.value = settings.fogIntensity;
-      });
+      cumulusClouds.update(timeSec, solar, basemap, cameraPos, settings);
     },
     dispose() {
       mistGeo.dispose();
-      cloudGeo.dispose();
       maskInfo.texture.dispose();
       for (const m of mistMats) m.dispose();
-      for (const m of cloudMats) m.dispose();
+      cumulusClouds.dispose();
     },
   };
 }

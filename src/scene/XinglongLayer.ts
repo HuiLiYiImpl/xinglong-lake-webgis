@@ -10,9 +10,12 @@ import {
   type SolarState,
   type XinglongGeoBundle,
 } from '../geo/types';
+import type { DroneSimulationEngine } from '../drone/simulation';
+import type { DroneLayerVisibility, ProjectedDroneTag } from '../drone/types';
 import { AtmospherePipeline } from './atmospherePipeline';
 import { createAtmosphereWorld, type AtmosphereWorldSystem } from './atmosphereWorld';
 import { createContextWorld, type ContextWorldSystem } from './contextWorld';
+import { createDroneWorld, type DroneWorldSystem } from './droneWorld';
 import { createMaterialRegistry, upgradeLandmarkMaterials, type MaterialRegistry } from './materials';
 import { RealTimeRaytracePipeline } from './raytracePipeline';
 import { ProceduralSkyEnv } from './skyEnv';
@@ -51,6 +54,9 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
   private texLib: ArchitecturalTextureLibrary | null = null;
   private water: DynamicWaterSystem;
   private contextWorld: ContextWorldSystem | null = null;
+  private droneEngine: DroneSimulationEngine | null = null;
+  private droneWorld: DroneWorldSystem | null = null;
+  private lastFrameTime = performance.now();
   private bundle: XinglongGeoBundle;
   private materials: MaterialRegistry;
   private landmarksGroup: THREE.Group;
@@ -86,6 +92,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     pos: THREE.Vector3;
   }[] = [];
   private onLabelsUpdate?: (labels: ProjectedLabel[]) => void;
+  private onDroneTagsUpdate?: (tags: ProjectedDroneTag[]) => void;
   private onLandmarksLoaded?: () => void;
 
   constructor(
@@ -94,11 +101,15 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     initialBasemap: BasemapMode,
     onLabelsUpdate?: (labels: ProjectedLabel[]) => void,
     onLandmarksLoaded?: () => void,
+    droneEngine?: DroneSimulationEngine,
+    onDroneTagsUpdate?: (tags: ProjectedDroneTag[]) => void,
   ) {
     this.solar = initialSolar;
     this.basemap = initialBasemap;
     this.onLabelsUpdate = onLabelsUpdate;
     this.onLandmarksLoaded = onLandmarksLoaded;
+    this.droneEngine = droneEngine ?? null;
+    this.onDroneTagsUpdate = onDroneTagsUpdate;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera();
@@ -204,6 +215,10 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
         this.contextWorld = createContextWorld(this.bundle, this.texLib);
         this.scene.add(this.contextWorld.group);
       }
+      if (!this.droneWorld && this.droneEngine) {
+        this.droneWorld = createDroneWorld(this.droneEngine);
+        this.scene.add(this.droneWorld.group);
+      }
       this.contextWorld.setRaytraceMode(this.raytraceEnabled);
       this.water.setReflection(this.raytracePipeline.reflectionTexture, this.raytraceEnabled);
     }
@@ -296,6 +311,11 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     return { ...this.atmosphereSettings };
   }
 
+  setDroneLayers(vis: Partial<DroneLayerVisibility>): void {
+    this.droneWorld?.setLayerVisibility(vis);
+    this.map?.triggerRepaint();
+  }
+
   private applySolarAndTheme(forceEnv: boolean): void {
     const s = this.solar;
     const g = s.nightGlow;
@@ -361,8 +381,11 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
 
     const { targetLocal, cameraDistance } = syncThreeCamera(this.map, matrix, this.camera);
 
-    // Update animated emerald ripples, gliding lake sailboats, flowing traffic & world mist/clouds
-    const timeSec = (performance.now() - this.startTime) * 0.001;
+    // Update animated emerald ripples, gliding lake sailboats, flowing traffic, drones & world mist/clouds
+    const nowMs = performance.now();
+    const dtSec = Math.min(0.05, Math.max(0, (nowMs - this.lastFrameTime) * 0.001));
+    this.lastFrameTime = nowMs;
+    const timeSec = (nowMs - this.startTime) * 0.001;
     const zoom = this.map.getZoom();
     const pitch = this.map.getPitch();
 
@@ -408,6 +431,10 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
 
     this.water.update(timeSec, this.solar, this.camera.position);
     this.contextWorld?.updateAnimation(timeSec);
+    if (this.droneEngine && this.droneWorld) {
+      this.droneEngine.step(dtSec);
+      this.droneWorld.update(timeSec, this.solar, this.basemap, this.camera.position);
+    }
     this.atmosphereWorld?.update(
       timeSec,
       this.solar,
@@ -419,7 +446,6 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
 
     // Pass 1 (Raytrace Mode): Real-Time 3D Planar Water Mirror Reflection across y = WATER_LEVEL_Y
     if (this.raytraceEnabled && this.raytracePipeline && bufW > 0 && bufH > 0) {
-      let prevAtmoVis = false;
       this.raytracePipeline.renderPlanarReflection(
         this.renderer,
         gl,
@@ -431,17 +457,14 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
         () => {
           this.water.group.visible = false;
           this.contextWorld?.setReflectionPassMode(true);
-          if (this.atmosphereWorld) {
-            prevAtmoVis = this.atmosphereWorld.group.visible;
-            this.atmosphereWorld.group.visible = false;
-          }
+          this.atmosphereWorld?.setReflectionPassMode(true);
+          this.droneWorld?.setReflectionPassMode(true);
         },
         () => {
           this.water.group.visible = true;
           this.contextWorld?.setReflectionPassMode(false);
-          if (this.atmosphereWorld) {
-            this.atmosphereWorld.group.visible = prevAtmoVis;
-          }
+          this.atmosphereWorld?.setReflectionPassMode(false);
+          this.droneWorld?.setReflectionPassMode(false);
         },
       );
       this.water.setReflection(this.raytracePipeline.reflectionTexture, true);
@@ -508,6 +531,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
         () => {
           this.water.group.visible = false;
           this.contextWorld?.setDepthPassMode(true);
+          this.droneWorld?.setDepthPassMode(true);
           if (this.atmosphereWorld) {
             prevAtmoVis = this.atmosphereWorld.group.visible;
             this.atmosphereWorld.group.visible = false;
@@ -516,6 +540,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
         () => {
           this.water.group.visible = true;
           this.contextWorld?.setDepthPassMode(false);
+          this.droneWorld?.setDepthPassMode(false);
           if (this.atmosphereWorld) {
             this.atmosphereWorld.group.visible = prevAtmoVis;
           }
@@ -545,6 +570,16 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
       this.onLabelsUpdate(this.projectedLabels);
     }
 
+    if (this.droneWorld && this.onDroneTagsUpdate) {
+      const canvas = this.map.getCanvas();
+      const tags = this.droneWorld.projectDroneTags(
+        this.camera,
+        canvas.clientWidth,
+        canvas.clientHeight,
+      );
+      this.onDroneTagsUpdate(tags);
+    }
+
     // Continuous smooth animation when tab is visible; pause GPU work automatically in background tabs
     if (!document.hidden) {
       this.map.triggerRepaint();
@@ -567,6 +602,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     this.texLib?.dispose();
     this.water.dispose();
     this.contextWorld?.dispose();
+    this.droneWorld?.dispose();
     this.renderer?.dispose();
   }
 }

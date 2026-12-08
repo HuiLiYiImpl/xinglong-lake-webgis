@@ -176,7 +176,7 @@ export function createMinimalHud(
   atmoBtn.type = 'button';
   atmoBtn.className = 'chip-btn atmo-main is-active';
   atmoBtn.textContent = '氛围';
-  atmoBtn.title = '切换电影级大气氛围（高空三层雾气 · 真景深 · 双模丁达尔光束）';
+  atmoBtn.title = '切换电影级大气氛围（高空雾气 · 立体云朵 · 真景深 · 双模丁达尔光束）';
 
   const atmoCaret = document.createElement('button');
   atmoCaret.type = 'button';
@@ -184,7 +184,7 @@ export function createMinimalHud(
   atmoCaret.textContent = '▴';
   atmoCaret.setAttribute('aria-label', '展开大气氛围微调面板');
   atmoCaret.setAttribute('aria-expanded', 'false');
-  atmoCaret.title = '展开雾气 / 景深 / 丁达尔微调';
+  atmoCaret.title = '展开雾气 / 云朵 / 景深 / 丁达尔微调';
 
   const atmoPopover = document.createElement('div');
   atmoPopover.className = 'atmo-popover';
@@ -203,9 +203,10 @@ export function createMinimalHud(
   popHead.append(popTitle, resetBtn);
   atmoPopover.appendChild(popHead);
 
-  type AtmoSliderKey = 'fogIntensity' | 'dofIntensity' | 'tyndallIntensity';
+  type AtmoSliderKey = 'fogIntensity' | 'cloudIntensity' | 'dofIntensity' | 'tyndallIntensity';
   const sliderSpecs: { key: AtmoSliderKey; label: string }[] = [
     { key: 'fogIntensity', label: '雾气' },
+    { key: 'cloudIntensity', label: '云朵' },
     { key: 'dofIntensity', label: '景深' },
     { key: 'tyndallIntensity', label: '丁达尔' },
   ];

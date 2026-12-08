@@ -45,6 +45,20 @@ export class ProceduralSkyEnv {
         uniform float uSunBoost;
         varying vec3 vDir;
 
+        float envHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float envNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(envHash(i), envHash(i + vec2(1.0, 0.0)), u.x),
+            mix(envHash(i + vec2(0.0, 1.0)), envHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
         void main() {
           vec3 d = normalize(vDir);
           float h = d.y;
@@ -52,6 +66,14 @@ export class ProceduralSkyEnv {
           if (h >= 0.0) {
             float t = pow(clamp(h, 0.0, 1.0), 0.52);
             col = mix(uHorizon, uZenith, t);
+            // Soft procedural cloud wisps for realistic glass curtain-wall & window reflections
+            if (h > 0.04) {
+              vec2 cp = d.xz / (h + 0.18) * 1.15;
+              float n = envNoise(cp) * 0.65 + envNoise(cp * 2.25 + vec2(4.7, 9.1)) * 0.35;
+              float wisp = smoothstep(0.52, 0.86, n) * smoothstep(0.04, 0.22, h) * (1.0 - smoothstep(0.68, 0.98, h) * 0.45);
+              vec3 cloudTint = mix(uHorizon * 1.16, uSunColor * 1.12, 0.35);
+              col = mix(col, cloudTint, wisp * clamp(uSunBoost * 0.22, 0.04, 0.38));
+            }
           } else {
             float t = pow(clamp(-h, 0.0, 1.0), 0.45);
             col = mix(uHorizon * 0.85, uGround, t);

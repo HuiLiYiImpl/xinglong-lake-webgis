@@ -449,12 +449,43 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform float uDarkBasemap;
   uniform float uSatBasemap;
   uniform float uFogIntensity;
+  uniform float uCloudIntensity;
   uniform float uDofIntensity;
   uniform float uTyndallIntensity;
+  uniform float uTime;
   varying vec2 vUv;
   varying vec4 vWorldFar;
 
   ${RECONSTRUCT_GLSL}
+
+  vec2 skyHash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy) * 2.0 - 1.0;
+  }
+
+  float skyNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float va = dot(normalize(skyHash22(i + vec2(0.0, 0.0)) + 1e-4), f - vec2(0.0, 0.0));
+    float vb = dot(normalize(skyHash22(i + vec2(1.0, 0.0)) + 1e-4), f - vec2(1.0, 0.0));
+    float vc = dot(normalize(skyHash22(i + vec2(0.0, 1.0)) + 1e-4), f - vec2(0.0, 1.0));
+    float vd = dot(normalize(skyHash22(i + vec2(1.0, 1.0)) + 1e-4), f - vec2(1.0, 1.0));
+    return mix(mix(va, vb, u.x), mix(vc, vd, u.x), u.y) * 0.5 + 0.5;
+  }
+
+  float skyFbm3(vec2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    mat2 rot = mat2(0.76, -0.65, 0.65, 0.76);
+    for (int i = 0; i < 3; i++) {
+      v += a * skyNoise(p);
+      p = rot * p * 2.04 + vec2(11.3, 27.7);
+      a *= 0.48;
+    }
+    return v;
+  }
 
   float computeAbsCoC(float dist, float isSky, float highAltW) {
     float f = max(uFocusDist, 45.0);
@@ -489,12 +520,71 @@ const COMPOSITE_FRAG = /* glsl */ `
 
     vec3 col = mix(sharpLin, dofLin, dofBlend);
 
-    // 2. Layer 1: Aerial Perspective Height Fog + Mie Sunward Warm Scatter
-    // Anchored relative to uFocusDist so Xinglong Lake & focal landmarks stay vibrant & crisp,
-    // while mid-far city & horizon dissolve smoothly into the sky with ZERO cutoff ring!
+    // 1.5 Infinite-Distance Curved-Ceiling Procedural Sky-Dome Clouds (Cumulus + High Cirrus)
+    //     Renders strictly on sky pixels (never far-plane clipped at any zoom 12.6..20.5) before horizon fog & Tyndall!
     vec3 sunDir = normalize(uSunDir);
     float sunDot = max(dot(rayDir, sunDir), 0.0);
     float mieWarm = pow(sunDot, 5.0);
+
+    if (isSky > 0.005 && uCloudIntensity > 0.005 && rayDir.y > -0.005) {
+      float skyElev = max(rayDir.y, 0.0);
+      vec2 skyP = rayDir.xz / (skyElev + 0.155);
+      vec2 drift1 = vec2(uTime * 0.0065, -uTime * 0.0032);
+      vec2 drift2 = vec2(uTime * 0.0038, -uTime * 0.0020);
+
+      // Layer 1: puffy domain-warped sky cumulus with directional sun-offset self-shadow
+      vec2 p1 = skyP * 0.42 + drift1;
+      vec2 w1 = vec2(
+        skyFbm3(p1 * 0.85 + vec2(3.1, 7.4)),
+        skyFbm3(p1 * 0.85 + vec2(12.6, 4.9))
+      ) - 0.5;
+      float c1 = skyFbm3(p1 + w1 * 1.15);
+      float cDetail = skyNoise(p1 * 3.1 - w1 * 0.65);
+      float cumu = smoothstep(0.46, 0.80, c1 * 0.78 + cDetail * 0.24);
+
+      vec2 sunOff = normalize(sunDir.xz + vec2(1e-4)) * 0.14;
+      float cSun = skyFbm3(p1 + w1 * 1.15 + sunOff);
+      float lit = clamp((c1 - cSun) * 2.8 + 0.52, 0.0, 1.0);
+
+      // Layer 2: delicate stretched high-altitude cirrus wisps
+      vec2 p2 = skyP * vec2(0.18, 0.52) + drift2 + vec2(6.5, 2.1);
+      float cir = smoothstep(0.54, 0.86, skyFbm3(p2)) * 0.36;
+
+      float horizonFade = smoothstep(0.0, 0.075, skyElev) * (1.0 - smoothstep(0.68, 0.98, skyElev) * 0.35);
+      float cloudCov = clamp((cumu * 0.78 + cir * (1.0 - cumu * 0.6)) * horizonFade * clamp(uCloudIntensity, 0.0, 1.5), 0.0, 0.88);
+
+      if (cloudCov > 0.004) {
+        vec3 horizonLin = pow(max(uSkyHorizon, vec3(0.0)), vec3(2.2));
+        vec3 sunLin = pow(max(uSunColor, vec3(0.0)), vec3(2.2));
+        float silver = pow(sunDot, 5.0) * (1.0 - cumu * 0.48) * (1.0 - uNightGlow * 0.88);
+
+        vec3 dayBase = vec3(0.38, 0.49, 0.66);
+        vec3 dayTop  = vec3(0.96, 0.95, 0.92);
+        vec3 dayCol  = mix(dayBase, dayTop, lit) + sunLin * silver * 0.42;
+
+        vec3 goldBase = vec3(0.22, 0.13, 0.20);
+        vec3 goldTop  = vec3(1.18, 0.52, 0.20);
+        vec3 goldCol  = mix(goldBase, goldTop, lit) + vec3(1.35, 0.62, 0.22) * silver * 0.75;
+
+        vec3 blueBase = vec3(0.045, 0.068, 0.155);
+        vec3 blueTop  = vec3(0.46, 0.28, 0.34);
+        vec3 blueCol  = mix(blueBase, blueTop, lit) + vec3(0.72, 0.32, 0.22) * silver * 0.45;
+
+        vec3 nightCol = mix(vec3(0.008, 0.014, 0.036), vec3(0.028, 0.048, 0.095), lit);
+
+        vec3 cloudCol = mix(dayCol, goldCol, uGoldenW);
+        cloudCol = mix(cloudCol, blueCol, uBlueW * 0.78);
+        cloudCol = mix(cloudCol, nightCol, uNightGlow);
+        cloudCol = mix(cloudCol, horizonLin, (1.0 - smoothstep(0.02, 0.18, skyElev)) * 0.45);
+
+        float nightTame = mix(1.0, 0.58, uNightGlow);
+        col = mix(col, cloudCol, cloudCov * isSky * nightTame);
+      }
+    }
+
+    // 2. Layer 1: Aerial Perspective Height Fog + Mie Sunward Warm Scatter
+    // Anchored relative to uFocusDist so Xinglong Lake & focal landmarks stay vibrant & crisp,
+    // while mid-far city & horizon dissolve smoothly into the sky with ZERO cutoff ring!
 
     if (uFogIntensity > 0.005) {
       float fRef = max(uFocusDist, 180.0);
@@ -779,8 +869,10 @@ export class AtmospherePipeline {
         uDarkBasemap: { value: 0 },
         uSatBasemap: { value: 0 },
         uFogIntensity: { value: 1.0 },
+        uCloudIntensity: { value: 1.0 },
         uDofIntensity: { value: 1.0 },
         uTyndallIntensity: { value: 1.0 },
+        uTime: { value: 0 },
       },
       vertexShader: RAY_FULLSCREEN_VERT,
       fragmentShader: COMPOSITE_FRAG,
@@ -980,8 +1072,10 @@ export class AtmospherePipeline {
     cu.uDarkBasemap.value = isDark;
     cu.uSatBasemap.value = isSat;
     cu.uFogIntensity.value = settings.fogIntensity;
+    cu.uCloudIntensity.value = settings.cloudIntensity;
     cu.uDofIntensity.value = settings.dofIntensity;
     cu.uTyndallIntensity.value = settings.tyndallIntensity;
+    cu.uTime.value = timeSec;
 
     this.quadMesh.material = this.compositeMat;
     renderer.render(this.quadScene, this.quadCam);
