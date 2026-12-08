@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { SolarState } from '../geo/types';
 import {
   applyMetricBoxUVs,
+  applyRoofSlopeUVs,
+  applySignPlaqueUVs,
   type ArchitecturalTextureLibrary,
   type PbrTextureSet,
 } from './textures';
@@ -9,7 +11,7 @@ import {
 export interface GlowEntry {
   material: THREE.MeshStandardMaterial;
   baseIntensity: number;
-  kind: 'warm' | 'cool';
+  kind: 'warm' | 'cool' | 'interiorBounce';
 }
 
 export interface MaterialRegistry {
@@ -54,6 +56,12 @@ export function createMaterialRegistry(): MaterialRegistry {
       }
 
       for (const entry of glows) {
+        if (entry.kind === 'interiorBounce') {
+          // Pure baked warm interior GI bounce: 0 in bright midday, warm golden wood glow at golden hour/blue hour/night!
+          const t = Math.pow(g, 0.68);
+          entry.material.emissiveIntensity = entry.baseIntensity * t * rtGlowBoost;
+          continue;
+        }
         const dayFloor = entry.kind === 'cool' ? 0.55 : 0.34;
         const nightPeak = entry.kind === 'cool' ? 3.2 : 3.5;
         const t = Math.pow(g, 0.72);
@@ -104,6 +112,7 @@ export function upgradeLandmarkMaterials(
   envMap: THREE.Texture | null,
   texLib: ArchitecturalTextureLibrary | null,
 ): void {
+  const isBookstoreRoot = root.name === 'landmark_bookstore';
   const upgradedMap = new Map<THREE.Material, THREE.Material>();
   const uvApplied = new WeakSet<THREE.BufferGeometry>();
 
@@ -112,16 +121,23 @@ export function upgradeLandmarkMaterials(
     if (!mesh.isMesh) return;
     mesh.frustumCulled = false;
 
-    // Generate clean distortion-free 1:1 meter box UVs once per shared GLB BufferGeometry
-    if (mesh.geometry && !uvApplied.has(mesh.geometry)) {
-      applyMetricBoxUVs(mesh.geometry, 1.0);
-      uvApplied.add(mesh.geometry);
-    }
-
     const origMat = mesh.material as THREE.MeshStandardMaterial;
     if (!origMat || Array.isArray(origMat)) return;
 
     const name = (origMat.name || '').toLowerCase();
+
+    // Generate clean distortion-free UVs once per shared GLB BufferGeometry
+    // (Curved diamond fish-scale roofs use seam-free continuous slope UVs; sign plaques use exact 0..1 planar UVs)
+    if (mesh.geometry && !uvApplied.has(mesh.geometry)) {
+      if (name.includes('titanium_zinc_scale')) {
+        applyRoofSlopeUVs(mesh.geometry, 1.0);
+      } else if (name.includes('sign_bookstore_plaque')) {
+        applySignPlaqueUVs(mesh.geometry);
+      } else {
+        applyMetricBoxUVs(mesh.geometry, 1.0);
+      }
+      uvApplied.add(mesh.geometry);
+    }
 
     if (upgradedMap.has(origMat)) {
       const cached = upgradedMap.get(origMat)!;
@@ -129,7 +145,11 @@ export function upgradeLandmarkMaterials(
       if (name.startsWith('glass_')) {
         mesh.castShadow = false;
         mesh.receiveShadow = true;
-        mesh.renderOrder = name.includes('bookstore') ? 12 : 11;
+        mesh.renderOrder = name.includes('bookstore') || name.includes('skylight') ? 12 : 11;
+      } else if (name.startsWith('water_mirror') || name.startsWith('water_courtyard')) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        if (name.startsWith('water_courtyard')) mesh.renderOrder = 11;
       } else {
         mesh.castShadow = !name.startsWith('glow_');
         mesh.receiveShadow = true;
@@ -141,36 +161,40 @@ export function upgradeLandmarkMaterials(
 
     if (name.startsWith('glass_')) {
       const isBookstore = name.includes('bookstore');
+      const isSkylight = name.includes('skylight');
       const isVitrine = name.includes('vitrine');
-      const isSky = name.includes('sky');
+      const isSky = name.includes('sky') && !isSkylight;
 
       const glassMat = new THREE.MeshPhysicalMaterial({
         name: origMat.name,
         color: isBookstore
-          ? new THREE.Color(0xc4e4ec)
-          : isVitrine
-            ? new THREE.Color(0xd8eef8)
-            : isSky
-              ? new THREE.Color(0x3a6a92)
-              : new THREE.Color(0x6da8c8),
-        metalness: isSky ? 0.28 : 0.10,
-        roughness: isVitrine ? 0.03 : isBookstore ? 0.04 : 0.06,
+          ? new THREE.Color(0xdcf4f8)
+          : isSkylight
+            ? new THREE.Color(0xd4eef6)
+            : isVitrine
+              ? new THREE.Color(0xd8eef8)
+              : isSky
+                ? new THREE.Color(0x3a6a92)
+                : new THREE.Color(0x6da8c8),
+        metalness: isSky ? 0.28 : isBookstore || isSkylight ? 0.06 : 0.10,
+        roughness: isVitrine || isBookstore || isSkylight ? 0.025 : 0.06,
         transparent: true,
-        opacity: isVitrine ? 0.24 : isBookstore ? 0.34 : isSky ? 0.58 : 0.44,
+        opacity: isBookstore ? 0.20 : isVitrine ? 0.22 : isSkylight ? 0.28 : isSky ? 0.58 : 0.44,
         ior: 1.52,
         reflectivity: 1.0,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.03,
+        clearcoatRoughness: 0.02,
         envMap,
-        envMapIntensity: isSky ? 2.1 : 1.75,
+        envMapIntensity: isSky ? 2.1 : isBookstore || isSkylight ? 1.65 : 1.75,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
 
-      if (texLib && !isVitrine) {
+      // Keep bookstore ultra-clear low-iron glazing & skylight free of office grid texture
+      if (texLib && !isVitrine && !isBookstore && !isSkylight) {
         glassMat.map = texLib.glassCurtain.map;
         glassMat.bumpMap = texLib.glassCurtain.bumpMap ?? null;
-        glassMat.bumpScale = isBookstore ? 0.015 : 0.03;
+        glassMat.bumpScale = 0.03;
         glassMat.roughnessMap = texLib.glassCurtain.roughnessMap ?? null;
       }
 
@@ -178,7 +202,57 @@ export function upgradeLandmarkMaterials(
       nextMat = glassMat;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
-      mesh.renderOrder = isBookstore ? 12 : 11;
+      mesh.renderOrder = isBookstore || isSkylight ? 12 : 11;
+    } else if (name.startsWith('water_mirror') || name.startsWith('water_courtyard')) {
+      const isCourtyard = name.startsWith('water_courtyard');
+      const waterMat = new THREE.MeshPhysicalMaterial({
+        name: origMat.name,
+        color: isCourtyard ? new THREE.Color(0x143a44) : new THREE.Color(0x102832),
+        metalness: isCourtyard ? 0.14 : 0.18,
+        roughness: isCourtyard ? 0.035 : 0.05,
+        ior: 1.333,
+        reflectivity: 1.0,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.02,
+        envMap,
+        envMapIntensity: isCourtyard ? 2.1 : 2.15,
+        transparent: isCourtyard,
+        opacity: isCourtyard ? 0.84 : 1.0,
+        depthWrite: !isCourtyard,
+      });
+
+      if (texLib) {
+        bindTextureSet(waterMat, texLib.waterMirror, 0.02);
+        waterMat.normalScale.set(isCourtyard ? 0.16 : 0.22, isCourtyard ? 0.16 : 0.22);
+      }
+
+      registry.glasses.push(waterMat);
+      nextMat = waterMat;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      if (isCourtyard) mesh.renderOrder = 11;
+    } else if (name.includes('sign_bookstore_plaque')) {
+      const signMat = new THREE.MeshStandardMaterial({
+        name: origMat.name,
+        color: new THREE.Color(0xffffff),
+        metalness: 0.52,
+        roughness: 0.58,
+        emissive: new THREE.Color(0xffdfa0),
+        emissiveIntensity: 0.95,
+        envMap,
+        envMapIntensity: 0.85,
+      });
+      if (texLib) {
+        bindTextureSet(signMat, texLib.bookstoreSignPlaque, 0.01);
+      }
+      registry.glows.push({
+        material: signMat,
+        baseIntensity: 1.15,
+        kind: 'warm',
+      });
+      nextMat = signMat;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
     } else if (name.startsWith('metal_iridescent')) {
       const isViolet = name.includes('violet');
       const iriMat = new THREE.MeshPhysicalMaterial({
@@ -210,42 +284,100 @@ export function upgradeLandmarkMaterials(
       mesh.castShadow = true;
       mesh.receiveShadow = true;
     } else if (name.startsWith('glow_')) {
+      const isCove = name.includes('cove') || name.includes('strip');
+      const isPendant = name.includes('pendant');
+      const isUnderwater = name.includes('underwater');
+      const isArtPage = name.includes('art_page');
+      const isExhibit = name.includes('exhibit');
+      const isSandtable = name.includes('sandtable');
       const isCool = name.includes('cool');
       const isOffice = name.includes('ivory');
-      const glowMat = new THREE.MeshStandardMaterial({
-        name: origMat.name,
-        color: new THREE.Color(0xffffff),
-        emissive: isCool
-          ? new THREE.Color(0x52d4ff)
-          : isOffice
-            ? new THREE.Color(0xffd288)
-            : new THREE.Color(0xffc068),
-        emissiveIntensity: isCool ? 0.85 : 0.45,
-        roughness: 0.45,
-        metalness: 0.04,
-      });
 
-      if (texLib) {
-        const set = isCool
-          ? texLib.glowServerCyan
-          : isOffice
-            ? texLib.glowOffice
-            : texLib.glowBookshelf;
-        bindTextureSet(glowMat, set, 0.02);
+      if (isCove || isPendant || isUnderwater || isArtPage) {
+        const baseI = isPendant ? 1.55 : isUnderwater ? 1.38 : isArtPage ? 1.32 : 1.24;
+        const coveMat = new THREE.MeshStandardMaterial({
+          name: origMat.name,
+          color: isArtPage ? new THREE.Color(0xfff7e6) : new THREE.Color(0xfff4da),
+          emissive: isArtPage
+            ? new THREE.Color(0xffd996)
+            : isUnderwater
+              ? new THREE.Color(0xffc96e)
+              : new THREE.Color(0xffc864),
+          emissiveIntensity: baseI * 0.85,
+          roughness: isArtPage ? 0.48 : 0.28,
+          metalness: 0.04,
+          side: isArtPage ? THREE.DoubleSide : THREE.FrontSide,
+        });
+        registry.glows.push({
+          material: coveMat,
+          baseIntensity: baseI,
+          kind: 'warm',
+        });
+        nextMat = coveMat;
+      } else if (isExhibit || isSandtable) {
+        const screenMat = new THREE.MeshStandardMaterial({
+          name: origMat.name,
+          color: new THREE.Color(0xffffff),
+          emissive: isSandtable ? new THREE.Color(0x7be4ff) : new THREE.Color(0x9de6ff),
+          emissiveIntensity: isSandtable ? 0.8 : 0.72,
+          roughness: 0.35,
+          metalness: 0.08,
+        });
+        if (texLib) {
+          bindTextureSet(
+            screenMat,
+            isSandtable ? texLib.glowSandtable : texLib.glowExhibit,
+            0.015,
+          );
+        }
+        registry.glows.push({
+          material: screenMat,
+          baseIntensity: isSandtable ? 0.95 : 0.92,
+          kind: 'cool',
+        });
+        nextMat = screenMat;
+      } else {
+        const glowMat = new THREE.MeshStandardMaterial({
+          name: origMat.name,
+          color: new THREE.Color(0xffffff),
+          emissive: isCool
+            ? new THREE.Color(0x52d4ff)
+            : isOffice
+              ? new THREE.Color(0xffd288)
+              : new THREE.Color(0xffc068),
+          emissiveIntensity: isCool ? 0.85 : 0.45,
+          roughness: 0.45,
+          metalness: 0.04,
+        });
+
+        if (texLib) {
+          const set = isCool
+            ? texLib.glowServerCyan
+            : isOffice
+              ? texLib.glowOffice
+              : texLib.glowBookshelf;
+          bindTextureSet(glowMat, set, 0.02);
+        }
+
+        registry.glows.push({
+          material: glowMat,
+          baseIntensity: 1.0,
+          kind: isCool ? 'cool' : 'warm',
+        });
+        nextMat = glowMat;
       }
-
-      registry.glows.push({
-        material: glowMat,
-        baseIntensity: 1.0,
-        kind: isCool ? 'cool' : 'warm',
-      });
-      nextMat = glowMat;
       mesh.castShadow = false;
       mesh.receiveShadow = false;
     } else {
       const pbrMat = origMat.clone();
       if (texLib) {
-        if (name.includes('titanium_zinc')) {
+        if (name.includes('titanium_zinc_scale')) {
+          pbrMat.metalness = 0.84;
+          pbrMat.roughness = 0.72; // modulated by per-shingle roughnessMap (0.22..0.47) for water-like shimmer
+          bindTextureSet(pbrMat, texLib.titaniumZincScale, 0.09, 0xf2f6fa);
+          pbrMat.normalScale.set(0.95, 0.95);
+          registry.envMetals.push(pbrMat);
+        } else if (name.includes('titanium_zinc')) {
           pbrMat.metalness = 0.78;
           pbrMat.roughness = 0.72;
           bindTextureSet(pbrMat, texLib.titaniumZinc, 0.085, 0xf2f5f8);
@@ -265,6 +397,11 @@ export function upgradeLandmarkMaterials(
           pbrMat.roughness = 0.58;
           bindTextureSet(pbrMat, texLib.silverMetal, 0.03, 0xffffff);
           registry.envMetals.push(pbrMat);
+        } else if (name.includes('champagne') || name.includes('bronze')) {
+          pbrMat.metalness = 0.86;
+          pbrMat.roughness = 0.42;
+          bindTextureSet(pbrMat, texLib.silverMetal, 0.03, 0xd8be90);
+          registry.envMetals.push(pbrMat);
         } else if (name.includes('wood_teak')) {
           pbrMat.metalness = 0.0;
           pbrMat.roughness = 0.88;
@@ -273,6 +410,28 @@ export function upgradeLandmarkMaterials(
           pbrMat.metalness = 0.0;
           pbrMat.roughness = 0.82;
           bindTextureSet(pbrMat, texLib.woodCedar, 0.055, name.includes('birch') ? 0xfff0dc : 0xffffff);
+          // Zero-PointLight warm interior architectural GI bounce for bookstore wood ceilings, shelves & amphitheater steps at night!
+          if (isBookstoreRoot) {
+            pbrMat.emissive.setHex(name.includes('birch') ? 0xc8823c : 0xa8642a);
+            pbrMat.emissiveIntensity = 0.0;
+            registry.glows.push({
+              material: pbrMat,
+              baseIntensity: name.includes('birch') ? 0.92 : 0.72,
+              kind: 'interiorBounce',
+            });
+          }
+        } else if (name.startsWith('book_') || name.startsWith('fabric_')) {
+          pbrMat.metalness = 0.0;
+          pbrMat.roughness = 0.82;
+          if (isBookstoreRoot) {
+            pbrMat.emissive.copy(pbrMat.color).multiplyScalar(0.55);
+            pbrMat.emissiveIntensity = 0.0;
+            registry.glows.push({
+              material: pbrMat,
+              baseIntensity: 0.68,
+              kind: 'interiorBounce',
+            });
+          }
         } else if (name.includes('stone_')) {
           pbrMat.metalness = 0.0;
           pbrMat.roughness = 0.90;

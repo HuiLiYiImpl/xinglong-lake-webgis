@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BasemapMode, RoadscapeData, SolarState, XinglongGeoBundle } from '../geo/types';
 import type { ArchitecturalTextureLibrary } from './textures';
+import { isInsideUnicornCorePlot } from './unicornLandscape';
 
 export interface UrbanRoadscapeSystem {
   group: THREE.Group;
@@ -374,6 +375,7 @@ export function createUrbanRoadscape(
   const gateDarkAcc = makeAcc();
   const gateGlowAcc = makeAcc();
   for (const [gx, gz, rotY, width] of rs.gateArches) {
+    if (isInsideUnicornCorePlot(gx, gz)) continue;
     const halfW = width * 0.5;
     // Left & right architectural stone entrance piers
     emitOrientedBox(gateStoneAcc, gx, gz, rotY, -halfW - 0.55, 0.06, 0, 1.1, 3.9, 1.45);

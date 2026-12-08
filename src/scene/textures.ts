@@ -13,6 +13,8 @@ export interface PbrTextureSet {
 
 export interface ArchitecturalTextureLibrary {
   titaniumZinc: PbrTextureSet;
+  titaniumZincScale: PbrTextureSet;
+  bookstoreSignPlaque: PbrTextureSet;
   pearlAluminum: PbrTextureSet;
   darkMetal: PbrTextureSet;
   silverMetal: PbrTextureSet;
@@ -28,6 +30,9 @@ export interface ArchitecturalTextureLibrary {
   glowOffice: PbrTextureSet;
   glowBookshelf: PbrTextureSet;
   glowServerCyan: PbrTextureSet;
+  glowExhibit: PbrTextureSet;
+  glowSandtable: PbrTextureSet;
+  waterMirror: PbrTextureSet;
   beachSand: PbrTextureSet;
   greenwayTrack: PbrTextureSet;
   roadAvenue: PbrTextureSet;
@@ -255,6 +260,273 @@ export function applyMetricBoxUVs(geometry: THREE.BufferGeometry, uvScale = 1.0)
     uvs[i * 2 + 1] = v;
   }
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+}
+
+/**
+ * Continuous seam-free planar-slope UV mapping for steep doubly-curved roofs (e.g. MUDA bookstore),
+ * preventing 45-degree box-projection flips while aligning diamond shingles cleanly along eaves & spine.
+ */
+export function applyRoofSlopeUVs(geometry: THREE.BufferGeometry, uvScale = 1.0): void {
+  const pos = geometry.getAttribute('position');
+  if (!pos) return;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    uvs[i * 2] = x * uvScale;
+    uvs[i * 2 + 1] = z * 1.18 * uvScale;
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+}
+
+/**
+ * Exact 0..1 planar UV mapping for architectural signage plaques (auto-flips U on -Z faces
+ * so lakeside plaques facing NW read cleanly left-to-right without horizontal mirroring).
+ */
+export function applySignPlaqueUVs(geometry: THREE.BufferGeometry): void {
+  const pos = geometry.getAttribute('position');
+  if (!pos) return;
+  let norm = geometry.getAttribute('normal');
+  if (!norm) {
+    geometry.computeVertexNormals();
+    norm = geometry.getAttribute('normal');
+  }
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox!;
+  const spanX = Math.max(1e-4, bb.max.x - bb.min.x);
+  const spanY = Math.max(1e-4, bb.max.y - bb.min.y);
+
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const nz = norm.getZ(i);
+    const uRaw = (x - bb.min.x) / spanX;
+    const vRaw = (y - bb.min.y) / spanY;
+    // On -Z face (viewed from NW lake looking +Z), +X is screen-left so flip U
+    uvs[i * 2] = nz < 0 ? 1 - uRaw : uRaw;
+    uvs[i * 2 + 1] = vRaw;
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+}
+
+// 1A. MUDA Signature Diamond Fish-Scale Titanium-Zinc Shingles PBR (albedo + Sobel normal + shimmer roughness)
+function buildTitaniumZincScale(aniso: number): PbrTextureSet {
+  const S = 512;
+  const [ac, a] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
+  const [rc, r] = makeCanvas(S, S);
+  const rnd = makeHash(109);
+
+  // Neutral dark seam base
+  a.fillStyle = '#4e555e';
+  a.fillRect(0, 0, S, S);
+  h.fillStyle = '#303030';
+  h.fillRect(0, 0, S, S);
+  r.fillStyle = '#b4b4b4';
+  r.fillRect(0, 0, S, S);
+
+  const cols = 8;
+  const rows = 8;
+  const tw = S / cols; // 64px wide diamond
+  const th = S / rows; // 64px tall pitch
+
+  // Deterministic per-cell tone/roughness table tiled toroidally so seams wrap seamlessly!
+  const toneGrid: number[][] = [];
+  const warmGrid: number[][] = [];
+  const roughGrid: number[][] = [];
+  for (let row = 0; row < rows; row++) {
+    toneGrid[row] = [];
+    warmGrid[row] = [];
+    roughGrid[row] = [];
+    for (let col = 0; col < cols; col++) {
+      toneGrid[row][col] = 148 + Math.round((rnd() - 0.5) * 34);
+      warmGrid[row][col] = Math.round((rnd() - 0.5) * 14);
+      roughGrid[row][col] = 56 + Math.round(rnd() * 64); // 0.22..0.47 metallic shimmer variation
+    }
+  }
+
+  // Paint overlapping diamond fish-scales (staggered half-tile per row, wrapped +-1 cell for seamless edges)
+  for (let row = -1; row <= rows + 1; row++) {
+    const rIdx = ((row % rows) + rows) % rows;
+    const xOff = (rIdx % 2) * (tw * 0.5);
+    const cy = row * th;
+
+    for (let col = -1; col <= cols + 1; col++) {
+      const cIdx = ((col % cols) + cols) % cols;
+      const cx = col * tw + xOff;
+      const base = toneGrid[rIdx][cIdx];
+      const warm = warmGrid[rIdx][cIdx];
+      const rg = roughGrid[rIdx][cIdx];
+
+      const traceDiamond = (ctx: CanvasRenderingContext2D, pad: number) => {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - th * 0.94 + pad); // top vertex
+        ctx.lineTo(cx + tw * 0.50 - pad, cy); // right vertex
+        ctx.lineTo(cx, cy + th * 0.94 - pad); // bottom overlapping tip
+        ctx.lineTo(cx - tw * 0.50 + pad, cy); // left vertex
+        ctx.closePath();
+      };
+
+      // Subtle directional metallic sheen gradient across each titanium-zinc diamond
+      const ag = a.createLinearGradient(cx - tw * 0.4, cy - th * 0.5, cx + tw * 0.4, cy + th * 0.7);
+      const hi = Math.min(242, base + 22);
+      const lo = Math.max(82, base - 24);
+      ag.addColorStop(0, `rgb(${hi + warm},${hi + 4 + Math.round(warm * 0.5)},${hi + 11})`);
+      ag.addColorStop(0.55, `rgb(${base + warm},${base + 5 + Math.round(warm * 0.4)},${base + 12})`);
+      ag.addColorStop(1, `rgb(${lo + Math.round(warm * 0.5)},${lo + 4},${lo + 10})`);
+      traceDiamond(a, 1.4);
+      a.fillStyle = ag;
+      a.fill();
+
+      // Crisp double-lock zinc fold rim shadow + upper specular highlight
+      traceDiamond(a, 1.4);
+      a.strokeStyle = 'rgba(26,32,40,0.68)';
+      a.lineWidth = 2.0;
+      a.stroke();
+
+      a.beginPath();
+      a.moveTo(cx - tw * 0.44, cy);
+      a.lineTo(cx, cy - th * 0.84);
+      a.lineTo(cx + tw * 0.44, cy);
+      a.strokeStyle = 'rgba(232,240,248,0.44)';
+      a.lineWidth = 1.4;
+      a.stroke();
+
+      // Heightfield: pitched shingle ramp (lower tip raised above underlying row for authentic fish-scale overlap!)
+      const hg = h.createLinearGradient(cx, cy - th * 0.85, cx, cy + th * 0.85);
+      hg.addColorStop(0, '#727272');
+      hg.addColorStop(0.75, '#d6d6d6');
+      hg.addColorStop(1, '#f4f4f4');
+      traceDiamond(h, 1.6);
+      h.fillStyle = hg;
+      h.fill();
+      h.strokeStyle = '#242424';
+      h.lineWidth = 2.2;
+      h.stroke();
+
+      // Per-shingle metallic roughness variation (catches sun glints like water ripples!)
+      traceDiamond(r, 1.4);
+      r.fillStyle = `rgb(${rg},${rg},${rg})`;
+      r.fill();
+      r.strokeStyle = '#d8d8d8';
+      r.lineWidth = 1.8;
+      r.stroke();
+    }
+  }
+
+  // Fine brushed titanium-zinc micro-grain
+  for (let i = 0; i < 2400; i++) {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    const len = 10 + rnd() * 26;
+    a.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(24,30,38,0.04)';
+    a.fillRect(x, y, 1.1, len);
+  }
+
+  const nc = heightToNormalCanvas(hc, 3.1);
+  return makeSet(ac, hc, rc, null, aniso, 0.24, 0.24, nc);
+}
+
+// 1B. Architectural Backlit Signage Plaque ("中信书店 · CITIC BOOKS" — brushed bronze + champagne-gold halo glow)
+function buildBookstoreSignPlaque(aniso: number): PbrTextureSet {
+  const W = 1024;
+  const H = 256;
+  const [ac, a] = makeCanvas(W, H);
+  const [rc, r] = makeCanvas(W, H);
+  const [ec, e] = makeCanvas(W, H);
+  const rnd = makeHash(117);
+
+  // Deep architectural brushed bronze plate backing
+  const bg = a.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#222428');
+  bg.addColorStop(0.5, '#2b2d32');
+  bg.addColorStop(1, '#1d1f23');
+  a.fillStyle = bg;
+  a.fillRect(0, 0, W, H);
+
+  // Subtle horizontal brushed bronze streaks
+  for (let i = 0; i < 650; i++) {
+    const y = rnd() * H;
+    a.fillStyle = rnd() > 0.5 ? 'rgba(255,250,240,0.035)' : 'rgba(10,12,15,0.05)';
+    a.fillRect(0, y, W, 1);
+  }
+
+  // Roughness: satin brushed bronze backing, smooth polished brass lettering
+  r.fillStyle = '#8c8c8c';
+  r.fillRect(0, 0, W, H);
+
+  // Emissive: pitch black plate so ONLY the warm backlit letters & hairline accent glow!
+  e.fillStyle = '#000000';
+  e.fillRect(0, 0, W, H);
+
+  // Delicate architectural hairline champagne-gold inset frame
+  const drawFrame = (ctx: CanvasRenderingContext2D, stroke: string, width: number) => {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.strokeRect(18, 18, W - 36, H - 36);
+  };
+  drawFrame(a, '#c7a46c', 3);
+  drawFrame(r, '#424242', 3);
+  drawFrame(e, 'rgba(255, 206, 128, 0.42)', 3);
+
+  // Refined vertical champagne divider bar between Chinese & English lockups
+  a.fillStyle = '#c8a66e';
+  a.fillRect(468, 56, 3, 144);
+  e.fillStyle = 'rgba(255, 212, 138, 0.65)';
+  e.fillRect(468, 56, 3, 144);
+
+  const drawTypography = (
+    ctx: CanvasRenderingContext2D,
+    color: string,
+    subColor: string,
+    shadowBlur = 0,
+    shadowColor = 'transparent',
+  ) => {
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    ctx.shadowBlur = shadowBlur;
+    ctx.shadowColor = shadowColor;
+
+    // Left: 中信书店 (editorial serif weight)
+    ctx.fillStyle = color;
+    ctx.font = '600 84px "Songti SC", "SimSun", "STSong", "Noto Serif SC", Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('中 信 书 店', 242, 130);
+
+    // Right top: CITIC BOOKS (architectural wide-tracked sans)
+    ctx.font = '600 50px "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('C I T I C   B O O K S', 742, 108);
+
+    // Right sub: XINGLONG LAKE · CHENGDU
+    ctx.fillStyle = subColor;
+    ctx.font = '500 22px "Inter", "Segoe UI", Arial, sans-serif';
+    ctx.fillText('X I N G L O N G   L A K E', 742, 166);
+    ctx.restore();
+  };
+
+  drawTypography(a, '#f2dfb8', '#cdb486');
+  drawTypography(r, '#363636', '#4a4a4a');
+  drawTypography(e, '#ffe6b0', '#e6b868', 16, 'rgba(255, 196, 104, 0.85)');
+
+  const map = toTex(ac, true, aniso, 1, 1);
+  const roughnessMap = toTex(rc, false, aniso, 1, 1);
+  const emissiveMap = toTex(ec, true, aniso, 1, 1);
+  for (const t of [map, roughnessMap, emissiveMap]) {
+    t.wrapS = THREE.ClampToEdgeWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  return {
+    map,
+    roughnessMap,
+    emissiveMap,
+    dispose() {
+      map.dispose();
+      roughnessMap.dispose();
+      emissiveMap.dispose();
+    },
+  };
 }
 
 // 1. Standing-seam brushed titanium-zinc metal roof (4m x 4m tile -> 0.25 repeat)
@@ -1141,6 +1413,245 @@ function buildGlowServerCyan(aniso: number): PbrTextureSet {
     }
   }
   return makeSet(ac, null, null, ec, aniso, 0.4, 0.4);
+}
+
+// 12B. Tianfu Planning Hall Panoramic Digital Masterplan Screen (for glow_exhibit)
+function buildGlowExhibit(aniso: number): PbrTextureSet {
+  const S = 512;
+  const [ac, a] = makeCanvas(S, S);
+  const [ec, e] = makeCanvas(S, S);
+  const rnd = makeHash(1123);
+
+  const bgGrad = a.createLinearGradient(0, 0, 0, S);
+  bgGrad.addColorStop(0, '#0a1f30');
+  bgGrad.addColorStop(0.55, '#12384e');
+  bgGrad.addColorStop(1, '#0c2436');
+  a.fillStyle = bgGrad;
+  a.fillRect(0, 0, S, S);
+  e.fillStyle = bgGrad;
+  e.fillRect(0, 0, S, S);
+
+  // Subtle architectural planning grid
+  a.strokeStyle = 'rgba(110, 224, 255, 0.14)';
+  e.strokeStyle = 'rgba(110, 224, 255, 0.22)';
+  a.lineWidth = 1;
+  e.lineWidth = 1;
+  for (let g = 32; g < S; g += 32) {
+    a.beginPath();
+    a.moveTo(0, g);
+    a.lineTo(S, g);
+    a.stroke();
+    e.beginPath();
+    e.moveTo(0, g);
+    e.lineTo(S, g);
+    e.stroke();
+
+    a.beginPath();
+    a.moveTo(g, 0);
+    a.lineTo(g, S);
+    a.stroke();
+    e.beginPath();
+    e.moveTo(g, 0);
+    e.lineTo(g, S);
+    e.stroke();
+  }
+
+  // Park-city skyline silhouettes in warm gold & cool cyan
+  const horizonY = Math.round(S * 0.62);
+  let sx = 12;
+  while (sx < S - 20) {
+    const bw = 10 + Math.round(rnd() * 18);
+    const bh = 28 + Math.round(rnd() * 118);
+    const isWarm = rnd() > 0.56;
+    const fill = isWarm ? 'rgba(255, 212, 130, 0.72)' : 'rgba(112, 230, 255, 0.68)';
+    const glow = isWarm ? 'rgba(255, 198, 96, 0.85)' : 'rgba(92, 218, 255, 0.82)';
+    a.fillStyle = fill;
+    a.fillRect(sx, horizonY - bh, bw, bh);
+    e.fillStyle = glow;
+    e.fillRect(sx, horizonY - bh, bw, bh);
+    sx += bw + 4 + Math.round(rnd() * 8);
+  }
+
+  // Flowing waterfront contour ribbons
+  for (let r = 0; r < 5; r++) {
+    const baseY = horizonY + 18 + r * 26;
+    const warmLine = r === 1 || r === 3;
+    e.strokeStyle = warmLine ? 'rgba(255, 214, 128, 0.78)' : 'rgba(96, 232, 255, 0.75)';
+    e.lineWidth = r === 1 ? 2.6 : 1.6;
+    a.strokeStyle = e.strokeStyle;
+    a.lineWidth = e.lineWidth;
+    for (const ctx of [a, e]) {
+      ctx.beginPath();
+      for (let x = 0; x <= S; x += 16) {
+        const y = baseY + Math.sin((x / S) * Math.PI * 2 + r * 0.7) * 14;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Minimalist side data bars & warm amber halo accents
+  for (let k = 0; k < 6; k++) {
+    const barY = 72 + k * 28;
+    const barW = 42 + Math.round(rnd() * 68);
+    const col = k % 2 === 0 ? '#74e8ff' : '#ffd27a';
+    a.fillStyle = col;
+    a.fillRect(24, barY, barW, 8);
+    e.fillStyle = col;
+    e.fillRect(24, barY, barW, 8);
+
+    const rBarW = 36 + Math.round(rnd() * 64);
+    a.fillRect(S - 24 - rBarW, barY, rBarW, 8);
+    e.fillRect(S - 24 - rBarW, barY, rBarW, 8);
+  }
+
+  return makeSet(ac, null, null, ec, aniso, 0.055, 0.14);
+}
+
+// 12C. Tianfu Planning Hall Illuminated Masterplan Sandtable Map (for glow_sandtable)
+function buildGlowSandtable(aniso: number): PbrTextureSet {
+  const S = 512;
+  const [ac, a] = makeCanvas(S, S);
+  const [ec, e] = makeCanvas(S, S);
+  const rnd = makeHash(1139);
+
+  a.fillStyle = '#13212c';
+  a.fillRect(0, 0, S, S);
+  e.fillStyle = '#0d1b26';
+  e.fillRect(0, 0, S, S);
+
+  // Fine urban parcel grid
+  a.strokeStyle = 'rgba(92, 206, 232, 0.22)';
+  e.strokeStyle = 'rgba(72, 198, 236, 0.30)';
+  a.lineWidth = 1;
+  e.lineWidth = 1;
+  for (let g = 24; g < S; g += 24) {
+    for (const ctx of [a, e]) {
+      ctx.beginPath();
+      ctx.moveTo(0, g);
+      ctx.lineTo(S, g);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(g, 0);
+      ctx.lineTo(g, S);
+      ctx.stroke();
+    }
+  }
+
+  // Organic glowing Xinglong Lake body + shoreline contour rings
+  const drawLake = (ctx: CanvasRenderingContext2D, scale: number) => {
+    ctx.beginPath();
+    const steps = 64;
+    for (let i = 0; i <= steps; i++) {
+      const th = (i / steps) * Math.PI * 2;
+      const radX = (128 + 26 * Math.cos(3 * th + 0.4) + 14 * Math.sin(5 * th)) * scale;
+      const radY = (94 + 22 * Math.sin(2 * th - 0.3) + 12 * Math.cos(4 * th)) * scale;
+      const px = S * 0.5 + radX * Math.cos(th);
+      const py = S * 0.5 + radY * Math.sin(th);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  };
+
+  for (const ctx of [a, e]) {
+    drawLake(ctx, 1.0);
+    const lakeGrad = ctx.createRadialGradient(S * 0.5, S * 0.5, 16, S * 0.5, S * 0.5, 150);
+    lakeGrad.addColorStop(0, '#5ef0e8');
+    lakeGrad.addColorStop(0.65, '#1ca6be');
+    lakeGrad.addColorStop(1, '#105c7a');
+    ctx.fillStyle = lakeGrad;
+    ctx.fill();
+
+    // Soft glowing greenway & contour rings around lake
+    ctx.strokeStyle = 'rgba(116, 244, 224, 0.72)';
+    ctx.lineWidth = 3;
+    drawLake(ctx, 1.12);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 206, 108, 0.85)';
+    ctx.lineWidth = 2.5;
+    drawLake(ctx, 1.24);
+    ctx.stroke();
+  }
+
+  // Radial warm-gold arterial road veins & glowing parcel nodes
+  for (let k = 0; k < 10; k++) {
+    const ang = (k / 10) * Math.PI * 2 + 0.2;
+    const x1 = S * 0.5 + Math.cos(ang) * 148;
+    const y1 = S * 0.5 + Math.sin(ang) * 116;
+    const x2 = S * 0.5 + Math.cos(ang) * 260;
+    const y2 = S * 0.5 + Math.sin(ang) * 260;
+    for (const ctx of [a, e]) {
+      ctx.strokeStyle = k % 2 === 0 ? 'rgba(255, 202, 102, 0.78)' : 'rgba(104, 224, 255, 0.62)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+  }
+
+  for (let i = 0; i < 42; i++) {
+    const px = 28 + rnd() * (S - 56);
+    const py = 28 + rnd() * (S - 56);
+    const col = rnd() > 0.45 ? '#7aeaff' : '#ffd578';
+    a.fillStyle = col;
+    a.fillRect(px, py, 4, 4);
+    e.fillStyle = col;
+    e.fillRect(px, py, 4, 4);
+  }
+
+  return makeSet(ac, null, null, ec, aniso, 0.068, 0.095);
+}
+
+// 12D. Deep Obsidian Reflecting Pool Water (for water_mirror)
+function buildWaterMirror(aniso: number): PbrTextureSet {
+  const S = 512;
+  const [ac, a] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
+  const [rc, r] = makeCanvas(S, S);
+
+  const aImg = a.createImageData(S, S);
+  const hImg = h.createImageData(S, S);
+  const rImg = r.createImageData(S, S);
+
+  for (let y = 0; y < S; y++) {
+    const v = y / S;
+    for (let x = 0; x < S; x++) {
+      const u = x / S;
+      const n = periodicFbm(u, v, 4, 2, 1409);
+      const ripple =
+        Math.sin((u * 3 + v * 1) * Math.PI * 2) * 0.5 +
+        Math.sin((v * 4 - u * 2) * Math.PI * 2) * 0.5;
+      const idx = (y * S + x) << 2;
+
+      aImg.data[idx] = Math.round(13 + n * 6);
+      aImg.data[idx + 1] = Math.round(34 + n * 10);
+      aImg.data[idx + 2] = Math.round(45 + n * 12);
+      aImg.data[idx + 3] = 255;
+
+      const hv = Math.round(128 + ripple * 12 + (n - 0.5) * 14);
+      hImg.data[idx] = hv;
+      hImg.data[idx + 1] = hv;
+      hImg.data[idx + 2] = hv;
+      hImg.data[idx + 3] = 255;
+
+      const rv = Math.round(16 + n * 14);
+      rImg.data[idx] = rv;
+      rImg.data[idx + 1] = rv;
+      rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+
+  a.putImageData(aImg, 0, 0);
+  h.putImageData(hImg, 0, 0);
+  r.putImageData(rImg, 0, 0);
+
+  const nc = heightToNormalCanvas(hc, 0.55);
+  return makeSet(ac, null, rc, null, aniso, 0.22, 0.22, nc);
 }
 
 // 13. North Shore Rippled Champagne Coastal Beach Sand (兴隆长滩)
@@ -2260,6 +2771,8 @@ export function createArchitecturalTextureLibrary(
 
   const lib: ArchitecturalTextureLibrary = {
     titaniumZinc: buildTitaniumZinc(aniso),
+    titaniumZincScale: buildTitaniumZincScale(aniso),
+    bookstoreSignPlaque: buildBookstoreSignPlaque(aniso),
     pearlAluminum: buildPearlAluminum(aniso),
     darkMetal: buildAnodizedMetal(aniso, [44, 47, 52], 301),
     silverMetal: buildAnodizedMetal(aniso, [196, 204, 214], 302),
@@ -2283,6 +2796,9 @@ export function createArchitecturalTextureLibrary(
     glowOffice: buildGlowOffice(aniso),
     glowBookshelf: buildGlowBookshelf(aniso),
     glowServerCyan: buildGlowServerCyan(aniso),
+    glowExhibit: buildGlowExhibit(aniso),
+    glowSandtable: buildGlowSandtable(aniso),
+    waterMirror: buildWaterMirror(aniso),
     beachSand: buildBeachSand(aniso),
     greenwayTrack: buildGreenwayTrack(aniso),
     roadAvenue: buildRoadAsphaltRibbon(aniso, true, 1501),
@@ -2299,6 +2815,8 @@ export function createArchitecturalTextureLibrary(
     compoundFacades: buildAllCompoundFacades(aniso),
     dispose() {
       this.titaniumZinc.dispose();
+      this.titaniumZincScale.dispose();
+      this.bookstoreSignPlaque.dispose();
       this.pearlAluminum.dispose();
       this.darkMetal.dispose();
       this.silverMetal.dispose();
@@ -2314,6 +2832,9 @@ export function createArchitecturalTextureLibrary(
       this.glowOffice.dispose();
       this.glowBookshelf.dispose();
       this.glowServerCyan.dispose();
+      this.glowExhibit.dispose();
+      this.glowSandtable.dispose();
+      this.waterMirror.dispose();
       this.beachSand.dispose();
       this.greenwayTrack.dispose();
       this.roadAvenue.dispose();

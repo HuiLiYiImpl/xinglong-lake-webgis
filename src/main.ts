@@ -410,7 +410,7 @@ async function bootstrap(): Promise<void> {
   dock.setDarkTheme(currentSolar.isDarkTheme);
 
   const mountSceneOnStyle = () => {
-    enhanceBasemapLayers(map, currentBasemap, geoBundle.exclusions);
+    enhanceBasemapLayers(map, currentBasemap, geoBundle.exclusions, geoBundle.lake);
     if (!map.getLayer(threeLayer.id)) {
       map.addLayer(threeLayer);
     }

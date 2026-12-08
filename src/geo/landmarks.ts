@@ -80,7 +80,7 @@ export const LANDMARK_PLACEMENTS: LandmarkModelPlacement[] = [
     presetId: 'north',
   },
 
-  // Group 6A: 天府新区规划厅 (Exact real OSM way/1246260192, 64x36m cantilevered lakeside glass hall)
+  // Group 6A: 天府新区规划厅 (Exact real OSM way/1246260192, flagship cantilevered lakeside park-city pavilion)
   {
     id: 'planning_hall',
     modelUrl: './models/planning_hall.glb',
@@ -89,7 +89,7 @@ export const LANDMARK_PLACEMENTS: LandmarkModelPlacement[] = [
     elevation: 0,
     rotYDeg: 0.7,
     labelName: '天府新区规划厅',
-    labelHeight: 23,
+    labelHeight: 26,
     presetId: 'planning',
   },
 
@@ -132,10 +132,10 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'bookstore',
     label: '浮响书店',
-    center: [104.07592, 30.3967],
-    zoom: 18.75,
+    center: [104.07590, 30.39672],
+    zoom: 19.20,
     pitch: 64,
-    bearing: 132, // Looking from lake side straight into the 1m submerged glass curtain wall & soaring 16m roof!
+    bearing: 142, // Hero lakeside framing of the 16.4m folded peak, fish-scale roof, CITIC BOOKS sign, ultra-clear interior & underwater koi!
     duration: 1900,
   },
   {
@@ -177,10 +177,10 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'planning',
     label: '规划厅',
-    center: [104.07785, 30.39762],
-    zoom: 17.55,
-    pitch: 62,
-    bearing: 154,
+    center: [104.07808, 30.39754],
+    zoom: 17.85,
+    pitch: 60,
+    bearing: 150,
     duration: 1800,
   },
 ];

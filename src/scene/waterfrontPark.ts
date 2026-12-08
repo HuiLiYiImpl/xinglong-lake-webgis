@@ -7,6 +7,7 @@ import {
   createMasterplanTurfMaterial,
   type LandShoreDistanceMap,
 } from './turfMaterial';
+import { UNICORN_CORE_LAWN_XZ, createUnicornLandscape } from './unicornLandscape';
 import { WATER_LEVEL_Y } from './water';
 
 export interface WaterfrontParkSystem {
@@ -551,23 +552,7 @@ export function createWaterfrontPark(
       turfGroup.add(mesh);
     }
   }
-  // Seamless manicured park lawn covering the Unicorn Island 1/2/3号馆 core campus plot
-  // bounded cleanly inside 湖畔路东段, north riverfront road, eastern expressway & southern block line
-  const unicornCoreLawnXZ: [number, number][] = [
-    [1330, -153],
-    [1432, -162],
-    [1498, -177],
-    [1568, -179],
-    [1578, -40],
-    [1587, 125],
-    [1594, 278],
-    [1353, 278],
-    [1348, 195],
-    [1338, 0],
-    [1330, -153],
-  ];
-
-  for (const extraPoly of [...park.extraParkTurfs, unicornCoreLawnXZ]) {
+  for (const extraPoly of [...park.extraParkTurfs, UNICORN_CORE_LAWN_XZ]) {
     const g = buildFlatPolygonGeo(extraPoly, null, 0.045, 1.0);
     if (g) {
       disposables.push(g);
@@ -578,6 +563,10 @@ export function createWaterfrontPark(
     }
   }
   group.add(turfGroup);
+
+  // 1B. Unicorn Island Zaha Hadid Ecological Park (attached to group, never hidden with flat ground turf)
+  const unicornLandscape = createUnicornLandscape(texLib, parkTurfMat);
+  group.add(unicornLandscape.group);
 
   // 2. Shared Architectural Materials & Accumulators
   const stoneTrailAcc = makeAcc();
@@ -1305,8 +1294,10 @@ export function createWaterfrontPark(
       sailMat.color.copy(envTint);
 
       lampHeadMat.emissiveIntensity = 0.10 + g * 3.4 + goldenW * 0.65;
+      unicornLandscape.updateTheme(solar, basemap);
     },
     dispose() {
+      unicornLandscape.dispose();
       parkTurf.dispose();
       ownedShoreMap?.dispose();
       for (const d of disposables) d.dispose();

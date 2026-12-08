@@ -1,106 +1,512 @@
-# Group 6A: 天府新区规划厅 (Tianfu New Area Planning Hall — Detailed Architectural Edition, OSM way/1246260192 64x36m)
-# 1:1 meters | X: -32..+32 (64m E-W), Y: -18..+18 (36m, +Y faces North over Xinglong Lake with 12m cantilever)
+# Group 6A: 天府新区规划厅 (Tianfu New Area Planning Hall — Flagship Park-City Cantilevered Pavilion)
+# 1:1 meters | X: E-W (footprint strictly inside [-39.5, +39.0]), Y: N-S ([-33.5, +29.5], +Y faces North toward Xinglong Lake)
 
-# 1. Ceremonial Stepped Travertine Granite Plinth + Grand Entry Steps
-plinth_lower = box(70.0, 42.0, 1.1, at=(0, -1.0, 0.55))
+# =========================================================================
+# MODULE 1: Stepped Park-City Plinth, Reflecting Mirror Pool & North City Balcony
+# =========================================================================
+plinth_lower = box(71.0, 53.0, 0.56, at=(0, -2.5, 0.28))
+  | bevel(vertical, 1.8, segs=3)
   | mat("stone_light", color=(0.82, 0.81, 0.78), metallic=0.0, roughness=0.76)
   | group("planning/base")
 
-entry_step_1 = box(32.0, 3.6, 0.36, at=(0, -22.5, 0.18)) | add(box(30.0, 2.2, 0.72, at=(0, -21.8, 0.36)))
-  | mat("stone_light", color=(0.84, 0.83, 0.80), metallic=0.0, roughness=0.74)
+plinth_upper = box(64.6, 44.0, 0.86, at=(0, -2.2, 0.94))
+  | bevel(vertical, 1.2, segs=2)
+  | mat("stone_light", color=(0.85, 0.84, 0.81), metallic=0.0, roughness=0.72)
   | group("planning/base")
 
-# Ground-level recessed structural core & exhibition podium
-core_base = box(54.0, 22.0, 6.4, at=(0, -6.5, 4.3))
+plinth_trim_e = box(0.28, 42.4, 0.14, at=(32.25, -2.2, 1.38))
+  | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.86, roughness=0.38)
+  | group("planning/base")
+plinth_trim_w = box(0.28, 42.4, 0.14, at=(-32.25, -2.2, 1.38))
+  | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.86, roughness=0.38)
+  | group("planning/base")
+
+# Deep Obsidian Mirror Reflecting Pool directly beneath the 12m lakeside cantilever (Y: 6.2 .. 18.8)
+pool_bed = box(55.4, 11.8, 0.14, at=(0, 12.5, 1.39))
+  | mat("concrete_dark", color=(0.16, 0.18, 0.21), metallic=0.10, roughness=0.76)
+  | group("planning/water")
+
+_pwall_n = box(56.6, 0.76, 0.30, at=(0, 18.42, 1.48))
+_pwall_s = box(56.6, 0.76, 0.30, at=(0, 6.58, 1.48))
+_pwall_e = box(0.76, 12.6, 0.30, at=(27.92, 12.5, 1.48))
+_pwall_w = box(0.76, 12.6, 0.30, at=(-27.92, 12.5, 1.48))
+pool_coping = _pwall_n | add(_pwall_s) | add(_pwall_e) | add(_pwall_w)
+  | mat("concrete_dark", color=(0.20, 0.22, 0.25), metallic=0.12, roughness=0.68)
+  | group("planning/water")
+
+mirror_pool = box(54.9, 11.3, 0.08, at=(0, 12.5, 1.51))
+  | mat("water_mirror_obsidian", color=(0.06, 0.16, 0.20), metallic=0.18, roughness=0.05)
+  | group("planning/water")
+
+pool_cove_n = box(54.2, 0.14, 0.10, at=(0, 17.96, 1.57))
+  | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.9, roughness=0.28)
+  | group("planning/glow")
+pool_cove_s = box(54.2, 0.14, 0.10, at=(0, 7.04, 1.57))
+  | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.9, roughness=0.28)
+  | group("planning/glow")
+
+# North Stepped "City Balcony" Viewing Terrace & Waterfront Teak Promenade (Y: 19.8 .. 28.1, X: -26 .. +26)
+n_step_1 = box(51.0, 1.9, 0.68, at=(0, 20.65, 0.84)) | mat("stone_light", color=(0.84, 0.83, 0.80), metallic=0.0, roughness=0.74) | group("planning/base")
+n_step_2 = box(52.0, 1.9, 0.48, at=(0, 22.45, 0.74)) | mat("stone_light", color=(0.83, 0.82, 0.79), metallic=0.0, roughness=0.74) | group("planning/base")
+n_step_3 = box(53.0, 1.9, 0.28, at=(0, 24.25, 0.64)) | mat("stone_light", color=(0.82, 0.81, 0.78), metallic=0.0, roughness=0.74) | group("planning/base")
+
+_n_step_cove = box(50.0, 0.12, 0.09, z0=0) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.8, roughness=0.28)
+inst(_n_step_cove, at=[(0, 19.78, 1.18), (0, 21.56, 0.98), (0, 23.36, 0.78)], name="n_step_glow", group="planning/glow")
+
+north_teak_deck = box(52.0, 3.8, 0.24, at=(0, 26.20, 0.65))
+  | bevel(vertical, 0.6, segs=2)
+  | mat("wood_teak", color=(0.58, 0.42, 0.28), metallic=0.0, roughness=0.68)
+  | group("planning/landscape")
+
+north_deck_glass = box(51.4, 0.06, 1.08, at=(0, 27.95, 1.31))
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("planning/glass")
+north_deck_rail = box(51.6, 0.10, 0.08, at=(0, 27.95, 1.88))
+  | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.34)
+  | group("planning/frame")
+_n_post = box(0.08, 0.08, 1.12, z0=0.76) | mat("metal_mullion_dark", color=(0.24, 0.21, 0.18), metallic=0.86, roughness=0.30)
+inst(_n_post, at=[(-24.0 + i * 3.0, 27.95, 0) for i in range(17)], name="n_rail_post", group="planning/frame")
+
+_balcony_bench = box(3.4, 0.68, 0.46, z0=0.77) | mat("wood_teak", color=(0.60, 0.44, 0.29), metallic=0.0, roughness=0.66)
+inst(_balcony_bench, at=[(-19.5, 25.9, 0), (-11.5, 25.9, 0), (-3.8, 25.9, 0), (3.8, 25.9, 0), (11.5, 25.9, 0), (19.5, 25.9, 0)], name="n_bench", group="planning/landscape")
+
+# South Ceremonial Entry Steps, Flanking Planters & Bollards (Y: -32.2 .. -24.2)
+s_step_1 = box(30.0, 2.1, 0.80, at=(0, -25.1, 0.64)) | mat("stone_light", color=(0.84, 0.83, 0.80), metallic=0.0, roughness=0.74) | group("planning/base")
+s_step_2 = box(32.0, 2.1, 0.56, at=(0, -27.1, 0.52)) | mat("stone_light", color=(0.83, 0.82, 0.79), metallic=0.0, roughness=0.74) | group("planning/base")
+s_step_3 = box(34.0, 2.1, 0.34, at=(0, -29.1, 0.41)) | mat("stone_light", color=(0.82, 0.81, 0.78), metallic=0.0, roughness=0.74) | group("planning/base")
+s_step_4 = box(36.0, 2.1, 0.22, at=(0, -31.1, 0.11)) | mat("stone_light", color=(0.81, 0.80, 0.77), metallic=0.0, roughness=0.76) | group("planning/base")
+
+s_planter_w = box(9.4, 4.4, 0.56, at=(-23.6, -27.2, 0.68)) | mat("stone_light", color=(0.82, 0.81, 0.78), metallic=0.0, roughness=0.76) | group("planning/landscape")
+s_turf_w = box(8.2, 3.2, 0.16, at=(-23.6, -27.2, 1.00)) | mat("turf_garden", color=(0.30, 0.55, 0.32), metallic=0.0, roughness=0.86) | group("planning/landscape")
+s_planter_e = box(9.4, 4.4, 0.56, at=(23.6, -27.2, 0.68)) | mat("stone_light", color=(0.82, 0.81, 0.78), metallic=0.0, roughness=0.76) | group("planning/landscape")
+s_turf_e = box(8.2, 3.2, 0.16, at=(23.6, -27.2, 1.00)) | mat("turf_garden", color=(0.30, 0.55, 0.32), metallic=0.0, roughness=0.86) | group("planning/landscape")
+
+_s_bollard_stem = box(0.20, 0.20, 0.68, z0=0.22) | mat("metal_mullion_dark", color=(0.22, 0.20, 0.18), metallic=0.86, roughness=0.34)
+_s_bollard_cap = box(0.22, 0.22, 0.12, z0=0.90) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=2.0, roughness=0.28)
+inst(_s_bollard_stem, at=[(-15.0, -31.8, 0), (-10.0, -31.8, 0), (-5.0, -31.8, 0), (5.0, -31.8, 0), (10.0, -31.8, 0), (15.0, -31.8, 0)], name="s_bollard_body", group="planning/landscape")
+inst(_s_bollard_cap, at=[(-15.0, -31.8, 0), (-10.0, -31.8, 0), (-5.0, -31.8, 0), (5.0, -31.8, 0), (10.0, -31.8, 0), (15.0, -31.8, 0)], name="s_bollard_glow", group="planning/glow")
+
+# East & West Terraced Stone Planter Beds + Ornamental Architectural Trees (strictly clear of existing trees)
+planter_w = box(2.6, 30.0, 0.64, at=(-33.8, -3.0, 0.78)) | mat("stone_light", color=(0.82, 0.81, 0.78), metallic=0.0, roughness=0.76) | group("planning/landscape")
+turf_w = box(1.8, 28.8, 0.16, at=(-33.8, -3.0, 1.14)) | mat("turf_garden", color=(0.30, 0.54, 0.32), metallic=0.0, roughness=0.86) | group("planning/landscape")
+
+planter_e = box(2.6, 30.0, 0.64, at=(33.8, -3.0, 0.78)) | mat("stone_light", color=(0.82, 0.81, 0.78), metallic=0.0, roughness=0.76) | group("planning/landscape")
+turf_e = box(1.8, 28.8, 0.16, at=(33.8, -3.0, 1.14)) | mat("turf_garden", color=(0.30, 0.54, 0.32), metallic=0.0, roughness=0.86) | group("planning/landscape")
+
+_tree_trunk = cyl(0.18, 2.5, segs=8, z0=0.0) | mat("wood_teak", color=(0.48, 0.35, 0.24), metallic=0.0, roughness=0.82)
+_tree_canopy = sphere(1.85) | scale(1.0, 1.0, 0.84) | move(0, 0, 3.35) | add(sphere(1.35) | move(0.55, 0.35, 2.85)) | mat("turf_garden", color=(0.24, 0.48, 0.28), metallic=0.0, roughness=0.88)
+_tree_locs = [(-33.8, -14.0, 1.15), (-33.8, -5.0, 1.15), (-33.8, 4.0, 1.15), (33.8, -14.0, 1.15), (33.8, -5.0, 1.15), (33.8, 4.0, 1.15), (-23.6, -27.2, 1.02), (23.6, -27.2, 1.02)]
+inst(_tree_trunk, at=_tree_locs, name="plaza_tree_trunk", group="planning/landscape")
+inst(_tree_canopy, at=_tree_locs, name="plaza_tree_crown", group="planning/landscape")
+
+# NW City Balcony Feature Sculpture ("Mountain & Lake Halo" at (-29.5, 21.4))
+sculp_base = cyl(2.5, 0.54, segs=32, at=(-29.5, 21.4, 0.81)) | mat("concrete_dark", color=(0.20, 0.22, 0.25), metallic=0.14, roughness=0.66) | group("planning/landscape")
+sculp_glow = torus(2.25, 0.08) | move(-29.5, 21.4, 1.08) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=2.0, roughness=0.28) | group("planning/glow")
+sculp_stem = cyl(0.24, 1.1, segs=16, at=(-29.5, 21.4, 1.56)) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.30) | group("planning/landscape")
+sculp_ring_outer = torus(2.05, 0.16) | rot(64, 22, 18) | move(-29.5, 21.4, 3.48) | mat("metal_champagne", color=(0.86, 0.76, 0.58), metallic=0.90, roughness=0.26) | group("planning/landscape")
+sculp_ring_inner = torus(1.42, 0.13) | rot(-58, 28, -22) | move(-29.5, 21.4, 3.58) | mat("metal_pearl_white", color=(0.94, 0.95, 0.96), metallic=0.38, roughness=0.26) | group("planning/landscape")
+
+# NE Ceremonial Flagpoles (3 slender stainless steel poles at Y = 21.8, X = 28.0, 30.2, 32.4 — symmetrically balancing NW sculpture)
+_flag_plinth = box(1.15, 1.15, 0.52, z0=0.56) | mat("concrete_dark", color=(0.20, 0.22, 0.25), metallic=0.12, roughness=0.68)
+_flag_pole = cyl(0.075, 11.4, segs=12, z0=1.06) | mat("metal_mullion_silver", color=(0.84, 0.87, 0.90), metallic=0.92, roughness=0.22)
+_flag_finial = sphere(0.16) | move(0, 0, 12.50) | mat("metal_champagne", color=(0.86, 0.76, 0.56), metallic=0.90, roughness=0.24)
+_flag_locs = [(28.0, 21.8, 0), (30.2, 21.8, 0), (32.4, 21.8, 0)]
+inst(_flag_plinth, at=_flag_locs, name="flag_base", group="planning/landscape")
+inst(_flag_pole, at=_flag_locs, name="flag_pole", group="planning/landscape")
+inst(_flag_finial, at=_flag_locs, name="flag_finial", group="planning/landscape")
+
+
+# =========================================================================
+# MODULE 2: Ground Recessed Podium, South Entry Canopy & Lobby Interior
+# =========================================================================
+core_base = box(54.0, 22.6, 6.1, at=(0, -6.2, 4.35))
   | mat("stone_light", color=(0.86, 0.85, 0.82), metallic=0.0, roughness=0.70)
   | group("planning/structure")
 
-# Sculpted fluted travertine pilasters wrapping the lower podium & side portal walls
-_pilaster_ew = box(0.65, 0.45, 10.6, z0=7.2) | mat("stone_light", color=(0.84, 0.83, 0.80), metallic=0.0, roughness=0.74)
-inst(_pilaster_ew, at=[(-32.55, -13.0 + i * 3.0, 0) for i in range(11)], name="pil_w", group="planning/structure")
-inst(_pilaster_ew, at=[(32.55, -13.0 + i * 3.0, 0) for i in range(11)], name="pil_e", group="planning/structure")
+# Deep travertine pilasters & bronze mid-belt wrapping E & W podium walls
+_podium_pil = box(0.65, 0.55, 6.05, z0=1.35) | mat("stone_light", color=(0.83, 0.82, 0.79), metallic=0.0, roughness=0.74)
+inst(_podium_pil, at=[(-27.25, -16.5 + i * 2.6, 0) for i in range(9)], name="pod_pil_w", group="planning/structure")
+inst(_podium_pil, at=[(27.25, -16.5 + i * 2.6, 0) for i in range(9)], name="pod_pil_e", group="planning/structure")
 
-# 2. Monumental Cantilevered Upper Viewing Hall Frame (hovering 12m northward toward Xinglong Lake, z = 6.8..18.2m)
-upper_slab = box(64.4, 35.4, 1.35, at=(0, 2.0, 7.4))
-  | mat("metal_pearl_white", color=(0.91, 0.91, 0.90), metallic=0.28, roughness=0.36)
+podium_belt_w = box(0.45, 22.8, 0.22, at=(-27.15, -6.2, 4.35)) | mat("metal_mullion_dark", color=(0.24, 0.21, 0.18), metallic=0.86, roughness=0.32) | group("planning/frame")
+podium_belt_e = box(0.45, 22.8, 0.22, at=(27.15, -6.2, 4.35)) | mat("metal_mullion_dark", color=(0.24, 0.21, 0.18), metallic=0.86, roughness=0.32) | group("planning/frame")
+
+# Ground lobby North & South Curtain Walls
+glass_ground_n = box(50.0, 0.10, 5.9, at=(0, 5.2, 4.30))
+  | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.36), metallic=0.08, roughness=0.05, alpha=0.36, double_sided=true)
+  | group("planning/glass")
+
+glass_ground_s = box(34.0, 0.10, 5.9, at=(0, -17.6, 4.30))
+  | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.36), metallic=0.08, roughness=0.05, alpha=0.36, double_sided=true)
+  | group("planning/glass")
+
+_mull_g = box(0.14, 0.28, 5.95, z0=1.35) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30)
+inst(_mull_g, at=[(-24.0 + i * 3.0, 5.24, 0) for i in range(17)], name="mull_n_g", group="planning/frame")
+inst(_mull_g, at=[(-15.0 + i * 3.0, -17.64, 0) for i in range(11)], name="mull_s_g", group="planning/frame")
+
+transom_gn = box(50.2, 0.32, 0.16, at=(0, 5.24, 4.55)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+transom_gs = box(34.2, 0.32, 0.16, at=(0, -17.64, 4.55)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+
+# South Ceremonial Cantilevered Entry Canopy + Champagne Bronze V-Columns
+south_canopy_frame = box(28.0, 8.8, 0.56, at=(0, -21.8, 6.25))
+  | bevel(vertical, 0.8, segs=2)
+  | mat("metal_pearl_white", color=(0.92, 0.93, 0.94), metallic=0.32, roughness=0.32)
+  | group("planning/structure")
+south_canopy_wood = box(26.6, 8.0, 0.14, at=(0, -21.8, 5.95))
+  | mat("wood_cedar", color=(0.68, 0.49, 0.30), metallic=0.0, roughness=0.64)
+  | group("planning/structure")
+south_canopy_glow = box(25.6, 0.16, 0.12, at=(0, -25.4, 5.92))
+  | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.9, roughness=0.28)
+  | group("planning/glow")
+
+_sc_leg_l = cyl(0.15, 4.8, segs=12) | rot(0, 14, 0) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.30)
+_sc_leg_r = cyl(0.15, 4.8, segs=12) | rot(0, -14, 0) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.30)
+inst(_sc_leg_l, at=[(-11.4, -24.2, 3.65), (9.6, -24.2, 3.65)], name="s_canopy_col_l", group="planning/frame")
+inst(_sc_leg_r, at=[(-9.6, -24.2, 3.65), (11.4, -24.2, 3.65)], name="s_canopy_col_r", group="planning/frame")
+
+# Ground Lobby Interior: Reception Desk, Exhibit Walls, Columns & Ceiling Cove
+lobby_desk_base = box(9.6, 1.8, 1.05, at=(0, -0.6, 1.88)) | bevel(vertical, 0.4, segs=2) | mat("stone_light", color=(0.88, 0.87, 0.84), metallic=0.0, roughness=0.66) | group("planning/interior")
+lobby_desk_top = box(9.9, 2.0, 0.12, at=(0, -0.6, 2.44)) | bevel(vertical, 0.4, segs=2) | mat("wood_birch", color=(0.80, 0.68, 0.50), metallic=0.0, roughness=0.56) | group("planning/interior")
+lobby_desk_glow = box(9.2, 1.9, 0.08, at=(0, -0.6, 1.44)) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.7, roughness=0.28) | group("planning/glow")
+
+lobby_screen_w = box(10.5, 0.35, 3.8, at=(-15.0, -2.5, 4.0)) | mat("glow_exhibit_lobby", color=(0.85, 0.96, 1.0), emissive=(0.45, 0.85, 1.0), emissive_strength=1.5, roughness=0.35) | group("planning/glow")
+lobby_screen_e = box(10.5, 0.35, 3.8, at=(15.0, -2.5, 4.0)) | mat("glow_exhibit_lobby", color=(0.85, 0.96, 1.0), emissive=(0.45, 0.85, 1.0), emissive_strength=1.5, roughness=0.35) | group("planning/glow")
+glow_ground_cove = box(44.0, 0.28, 0.16, at=(0, 3.4, 7.04)) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.8, roughness=0.28) | group("planning/glow")
+
+
+# =========================================================================
+# MODULE 3: Sculptural V-Struts & Cantilevered Cedar Soffit Underside
+# =========================================================================
+_vpier = box(2.4, 1.9, 0.90, z0=1.35) | bevel(vertical, 0.25, segs=2) | mat("concrete_dark", color=(0.18, 0.20, 0.23), metallic=0.14, roughness=0.68)
+_vhinge = box(1.5, 1.0, 0.42, z0=2.22) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.32)
+_vpier_glow = box(2.54, 2.04, 0.10, z0=1.56) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.8, roughness=0.28)
+
+_v_locs = [(-21.0, 12.5, 0), (-7.0, 12.5, 0), (7.0, 12.5, 0), (21.0, 12.5, 0)]
+inst(_vpier, at=_v_locs, name="v_pier", group="planning/frame")
+inst(_vhinge, at=_v_locs, name="v_hinge", group="planning/frame")
+inst(_vpier_glow, at=_v_locs, name="v_pier_glow", group="planning/glow")
+
+_v_leg_l = box(0.46, 0.46, 5.45) | add(box(0.54, 0.20, 5.35) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.32)) | rot(0, 21, 0) | mat("metal_mullion_dark", color=(0.24, 0.21, 0.18), metallic=0.86, roughness=0.30)
+_v_leg_r = box(0.46, 0.46, 5.45) | add(box(0.54, 0.20, 5.35) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.32)) | rot(0, -21, 0) | mat("metal_mullion_dark", color=(0.24, 0.21, 0.18), metallic=0.86, roughness=0.30)
+inst(_v_leg_l, at=[(-22.05, 12.5, 4.78), (-8.05, 12.5, 4.78), (5.95, 12.5, 4.78), (19.95, 12.5, 4.78)], name="v_strut_l", group="planning/frame")
+inst(_v_leg_r, at=[(-19.95, 12.5, 4.78), (-5.95, 12.5, 4.78), (8.05, 12.5, 4.78), (22.05, 12.5, 4.78)], name="v_strut_r", group="planning/frame")
+
+# Main Cantilevered Floor Deck & Warm Cedar Acoustic Soffit + Louvers
+upper_slab = box(64.8, 36.4, 1.12, at=(0, 1.5, 7.82))
+  | bevel(vertical, 0.45, segs=2)
+  | mat("metal_pearl_white", color=(0.92, 0.92, 0.91), metallic=0.30, roughness=0.34)
   | group("planning/structure")
 
-upper_roof = box(66.4, 37.8, 1.65, at=(0, 2.6, 17.6))
+soffit_cedar = box(60.0, 14.0, 0.14, at=(0, 12.2, 7.22))
+  | mat("wood_cedar", color=(0.68, 0.49, 0.30), metallic=0.0, roughness=0.64)
+  | group("planning/structure")
+
+_soffit_rib = box(0.18, 13.8, 0.22, z0=7.02) | mat("wood_cedar", color=(0.62, 0.44, 0.26), metallic=0.0, roughness=0.66)
+inst(_soffit_rib, at=[(-28.8 + i * 2.4, 12.2, 0) for i in range(25)], name="soffit_rib", group="planning/structure")
+
+soffit_cove_1 = box(58.0, 0.20, 0.12, at=(0, 9.2, 7.12)) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.9, roughness=0.28) | group("planning/glow")
+soffit_cove_2 = box(58.0, 0.20, 0.12, at=(0, 15.8, 7.12)) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.9, roughness=0.28) | group("planning/glow")
+
+
+# =========================================================================
+# MODULE 4: Upper Hall Curtain Wall, Sky City Balcony & Stepped Louver Wings
+# =========================================================================
+# North Sky City Balcony projecting 3.8m outside the upper glass wall (Y: 17.5 .. 21.3, Z = 8.38)
+sky_balcony_fascia = box(62.4, 4.2, 0.36, at=(0, 19.35, 8.12))
   | bevel(vertical, 0.5, segs=2)
   | mat("metal_pearl_white", color=(0.92, 0.93, 0.94), metallic=0.32, roughness=0.32)
   | group("planning/structure")
+sky_balcony_deck = box(60.6, 3.9, 0.26, at=(0, 19.4, 8.38))
+  | mat("wood_teak", color=(0.58, 0.42, 0.28), metallic=0.0, roughness=0.68)
+  | group("planning/terraces")
+sky_balcony_cove = box(61.6, 0.16, 0.16, at=(0, 21.42, 8.16))
+  | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=2.0, roughness=0.28)
+  | group("planning/glow")
 
-portal_w = box(2.6, 35.5, 10.6, at=(-31.2, 2.0, 12.5)) | mat("metal_pearl_white", color=(0.90, 0.90, 0.89), metallic=0.26, roughness=0.38) | group("planning/structure")
-portal_e = box(2.6, 35.5, 10.6, at=(31.2, 2.0, 12.5)) | mat("metal_pearl_white", color=(0.90, 0.90, 0.89), metallic=0.26, roughness=0.38) | group("planning/structure")
+balcony_glass_n = box(60.4, 0.06, 1.18, at=(0, 21.25, 9.08)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true) | group("planning/glass")
+balcony_glass_w = box(0.06, 3.8, 1.18, at=(-30.2, 19.35, 9.08)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true) | group("planning/glass")
+balcony_glass_e = box(0.06, 3.8, 1.18, at=(30.2, 19.35, 9.08)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true) | group("planning/glass")
+balcony_rail_n = box(60.6, 0.10, 0.08, at=(0, 21.25, 9.70)) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.34) | group("planning/frame")
 
-# Rooftop louver skylight pergola + recessed skylight glass monitor
-_skylight_rib = box(0.32, 22.0, 0.72, z0=18.4) | mat("metal_pearl_white", color=(0.92, 0.92, 0.91), metallic=0.32, roughness=0.36)
-inst(_skylight_rib, at=[(-24.0 + i * 3.0, 2.0, 0) for i in range(17)], name="roof_louver", group="planning/structure")
-
-roof_skylight_glass = box(48.0, 20.0, 0.25, at=(0, 2.0, 18.52))
-  | mat("glass_vitrine", color=(0.76, 0.88, 0.95, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true)
+# Main North & South Panoramic Curtain Walls (Z = 8.38 .. 17.53)
+glass_north_upper = box(58.0, 0.10, 9.15, at=(0, 17.4, 12.95))
+  | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true)
+  | group("planning/glass")
+glass_south_upper = box(58.0, 0.10, 9.15, at=(0, -14.8, 12.95))
+  | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true)
   | group("planning/glass")
 
-# Dramatic angled V-shaped structural steel struts beneath the 12m lakeside cantilever
-_v_leg_l = box(0.45, 0.45, 6.8) | rot(0, 22, 0) | mat("metal_mullion_dark", color=(0.24, 0.22, 0.20), metallic=0.86, roughness=0.32)
-_v_leg_r = box(0.45, 0.45, 6.8) | rot(0, -22, 0) | mat("metal_mullion_dark", color=(0.24, 0.22, 0.20), metallic=0.86, roughness=0.32)
-inst(_v_leg_l, at=[(-21.2, 12.2, 3.9), (-7.2, 12.2, 3.9), (6.8, 12.2, 3.9), (20.8, 12.2, 3.9)], name="v_strut_l", group="planning/frame")
-inst(_v_leg_r, at=[(-18.8, 12.2, 3.9), (-4.8, 12.2, 3.9), (9.2, 12.2, 3.9), (23.2, 12.2, 3.9)], name="v_strut_r", group="planning/frame")
+_mull_up = box(0.16, 0.36, 9.15, z0=8.38) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30)
+inst(_mull_up, at=[(-28.0 + i * 2.8, 17.44, 0) for i in range(21)], name="mull_n_up", group="planning/frame")
+inst(_mull_up, at=[(-28.0 + i * 2.8, -14.84, 0) for i in range(21)], name="mull_s_up", group="planning/frame")
 
-# 3. Layer 1 Glazing — Panoramic North Cantilevered Viewing Window + Ground Lobby Curtain Wall
-glass_north_upper = box(60.0, 0.10, 8.9, at=(0, 19.2, 12.45))
-  | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.36), metallic=0.08, roughness=0.05, alpha=0.36, double_sided=true)
+_fin_accent = box(0.24, 0.72, 9.20, z0=8.38) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.32)
+inst(_fin_accent, at=[(-21.0, 17.56, 0), (-7.0, 17.56, 0), (7.0, 17.56, 0), (21.0, 17.56, 0), (-21.0, -14.96, 0), (-7.0, -14.96, 0), (7.0, -14.96, 0), (21.0, -14.96, 0)], name="fin_accent_ns", group="planning/frame")
+
+transom_n1 = box(58.4, 0.36, 0.18, at=(0, 17.44, 11.40)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+transom_n2 = box(58.4, 0.36, 0.18, at=(0, 17.44, 14.45)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+transom_n_top = box(58.6, 0.42, 0.24, at=(0, 17.44, 17.45)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+transom_s1 = box(58.4, 0.36, 0.18, at=(0, -14.84, 11.40)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+transom_s2 = box(58.4, 0.36, 0.18, at=(0, -14.84, 14.45)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+transom_s_top = box(58.6, 0.42, 0.24, at=(0, -14.84, 17.45)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+
+# East & West Corner Curtain Walls + Graduated Bronze Louver Fins + Sculpted South Piers
+glass_west_upper = box(0.10, 21.9, 9.15, at=(-29.0, 6.45, 12.95)) | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true) | group("planning/glass")
+glass_east_upper = box(0.10, 21.9, 9.15, at=(29.0, 6.45, 12.95)) | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.34), metallic=0.08, roughness=0.05, alpha=0.34, double_sided=true) | group("planning/glass")
+
+transom_w_top = box(0.42, 22.2, 0.24, at=(-29.04, 6.45, 17.45)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+transom_e_top = box(0.42, 22.2, 0.24, at=(29.04, 6.45, 17.45)) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30) | group("planning/frame")
+
+_ew_louver_deep = box(0.75, 0.18, 9.18, z0=8.38) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.32)
+_ew_louver_slim = box(0.48, 0.16, 9.18, z0=8.38) | mat("metal_mullion_dark", color=(0.26, 0.22, 0.19), metallic=0.86, roughness=0.30)
+inst(_ew_louver_deep, at=[(-29.35, -3.5 + i * 2.2, 0) for i in range(6)], name="louver_w_deep", group="planning/frame")
+inst(_ew_louver_slim, at=[(-29.22, 9.2 + i * 2.4, 0) for i in range(4)], name="louver_w_slim", group="planning/frame")
+inst(_ew_louver_deep, at=[(29.35, -3.5 + i * 2.2, 0) for i in range(6)], name="louver_e_deep", group="planning/frame")
+inst(_ew_louver_slim, at=[(29.22, 9.2 + i * 2.4, 0) for i in range(4)], name="louver_e_slim", group="planning/frame")
+
+wing_pier_w = box(2.4, 10.6, 9.25, at=(-29.9, -9.8, 12.95)) | bevel(vertical, 0.45, segs=2) | mat("metal_pearl_white", color=(0.91, 0.91, 0.90), metallic=0.28, roughness=0.34) | group("planning/structure")
+wing_pier_e = box(2.4, 10.6, 9.25, at=(29.9, -9.8, 12.95)) | bevel(vertical, 0.45, segs=2) | mat("metal_pearl_white", color=(0.91, 0.91, 0.90), metallic=0.28, roughness=0.34) | group("planning/structure")
+
+_pier_slot = box(0.28, 0.68, 7.6, z0=9.2) | mat("glass_curtain_cyan", color=(0.45, 0.68, 0.80, 0.50), metallic=0.12, roughness=0.06, alpha=0.50, double_sided=true)
+_pier_fin = box(0.40, 0.16, 7.8, z0=9.1) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.32)
+inst(_pier_slot, at=[(-31.02, -12.8, 0), (-31.02, -9.8, 0), (-31.02, -6.8, 0), (31.02, -12.8, 0), (31.02, -9.8, 0), (31.02, -6.8, 0)], name="wing_pier_slot", group="planning/glass")
+inst(_pier_fin, at=[(-31.12, -13.5, 0), (-31.12, -12.1, 0), (-31.12, -10.5, 0), (-31.12, -9.1, 0), (-31.12, -7.5, 0), (-31.12, -6.1, 0), (31.12, -13.5, 0), (31.12, -12.1, 0), (31.12, -10.5, 0), (31.12, -9.1, 0), (31.12, -7.5, 0), (31.12, -6.1, 0)], name="wing_pier_fin", group="planning/frame")
+
+# East & West Mid-Level Cantilevered "Park-City" Sky Terraces (Z = 12.6m, projecting to X = ±36.2)
+terrace_w_slab = box(7.2, 25.0, 0.64, at=(-32.8, -0.5, 12.45)) | bevel(vertical, 0.9, segs=2) | mat("metal_pearl_white", color=(0.92, 0.93, 0.94), metallic=0.32, roughness=0.32) | group("planning/terraces")
+terrace_w_turf = box(5.4, 22.8, 0.16, at=(-32.9, -0.5, 12.82)) | bevel(vertical, 0.6, segs=2) | mat("turf_garden", color=(0.31, 0.56, 0.33), metallic=0.0, roughness=0.86) | group("planning/terraces")
+terrace_w_rail = box(0.06, 23.6, 1.06, at=(-36.1, -0.5, 13.32)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true) | group("planning/glass")
+terrace_w_cove = box(0.14, 23.2, 0.12, at=(-36.32, -0.5, 12.38)) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.8, roughness=0.28) | group("planning/glow")
+
+terrace_e_slab = box(7.2, 25.0, 0.64, at=(32.8, -0.5, 12.45)) | bevel(vertical, 0.9, segs=2) | mat("metal_pearl_white", color=(0.92, 0.93, 0.94), metallic=0.32, roughness=0.32) | group("planning/terraces")
+terrace_e_turf = box(5.4, 22.8, 0.16, at=(32.9, -0.5, 12.82)) | bevel(vertical, 0.6, segs=2) | mat("turf_garden", color=(0.31, 0.56, 0.33), metallic=0.0, roughness=0.86) | group("planning/terraces")
+terrace_e_rail = box(0.06, 23.6, 1.06, at=(36.1, -0.5, 13.32)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true) | group("planning/glass")
+terrace_e_cove = box(0.14, 23.2, 0.12, at=(36.32, -0.5, 12.38)) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.8, roughness=0.28) | group("planning/glow")
+
+_t_shrub_trunk = cyl(0.13, 1.6, segs=8, z0=0.0) | mat("wood_teak", color=(0.50, 0.36, 0.25), metallic=0.0, roughness=0.80)
+_t_shrub_crown = sphere(1.35) | scale(1.0, 1.0, 0.82) | move(0, 0, 2.15) | mat("turf_garden", color=(0.26, 0.52, 0.30), metallic=0.0, roughness=0.86)
+_t_tree_locs = [(-33.6, -7.2, 12.85), (-33.6, 6.2, 12.85), (33.6, -7.2, 12.85), (33.6, 6.2, 12.85)]
+inst(_t_shrub_trunk, at=_t_tree_locs, name="terrace_tree_trunk", group="planning/terraces")
+inst(_t_shrub_crown, at=_t_tree_locs, name="terrace_tree_crown", group="planning/terraces")
+
+
+# =========================================================================
+# MODULE 5: Soaring Wing Roof, Cedar Soffit, Clerestory Seal & Skylight Atrium
+# =========================================================================
+def wing_z(u, v) = 18.35 + 2.35 * (v * v * 0.75 + 0.25 * v) + 1.35 * (2.0 * u - 1.0) * (2.0 * u - 1.0) * (0.45 + 0.55 * v) - 0.35 * sin(pi * u) * (1.0 - v)
+
+# Titanium-zinc doubly-curved soaring wing canopy (72m span x 41.7m depth)
+roof_wing_zinc = sheet(
+  [[(-36.0 + 72.0 * i / 24, -17.5 + 41.7 * j / 14, wing_z(i / 24, j / 14)) for i in range(25)] for j in range(15)],
+  t=0.38
+)
+  | smooth(angle=50)
+  | mat("metal_titanium_zinc", color=(0.64, 0.67, 0.71), metallic=0.82, roughness=0.30)
+  | group("planning/roof")
+
+# Warm cedar acoustic curved soffit directly under the soaring wing roof
+roof_wing_cedar = sheet(
+  [[(-35.6 + 71.2 * i / 20, -17.1 + 40.9 * j / 12, wing_z(i / 20, j / 12) - 0.36) for i in range(21)] for j in range(13)],
+  t=0.16
+)
+  | smooth(angle=50)
+  | mat("wood_cedar", color=(0.68, 0.49, 0.30), metallic=0.0, roughness=0.64)
+  | group("planning/roof")
+
+# Crisp dark-bronze & champagne perimeter roof edge fascia tubes + north soffit halo tube
+fascia_n = tube([(-36.0 + 72.0 * i / 24, 24.2, wing_z(i / 24, 1.0)) for i in range(25)], r=0.22) | mat("metal_mullion_dark", color=(0.20, 0.18, 0.17), metallic=0.88, roughness=0.28) | group("planning/roof")
+fascia_s = tube([(-36.0 + 72.0 * i / 24, -17.5, wing_z(i / 24, 0.0)) for i in range(25)], r=0.20) | mat("metal_mullion_dark", color=(0.20, 0.18, 0.17), metallic=0.88, roughness=0.28) | group("planning/roof")
+fascia_w = tube([(-36.0, -17.5 + 41.7 * j / 14, wing_z(0.0, j / 14)) for j in range(15)], r=0.21) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.30) | group("planning/roof")
+fascia_e = tube([(36.0, -17.5 + 41.7 * j / 14, wing_z(1.0, j / 14)) for j in range(15)], r=0.21) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.30) | group("planning/roof")
+
+roof_north_cove = tube([(-35.0 + 70.0 * i / 20, 23.6, wing_z((i * 70.0 / 20 + 1.0) / 72.0, 0.985) - 0.38) for i in range(21)], r=0.09)
+  | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=2.0, roughness=0.28)
+  | group("planning/glow")
+
+# Standing-seam zinc roof ridges sweeping N-S across the wing roof
+def roof_rib(u_val) = tube([(-36.0 + 72.0 * u_val, -17.2 + 41.1 * j / 14, wing_z(u_val, j / 14) + 0.22) for j in range(15)], r=0.07)
+roof_ribs = roof_rib(0.08) | add(roof_rib(0.16)) | add(roof_rib(0.24)) | add(roof_rib(0.32)) | add(roof_rib(0.40)) | add(roof_rib(0.50)) | add(roof_rib(0.60)) | add(roof_rib(0.68)) | add(roof_rib(0.76)) | add(roof_rib(0.84)) | add(roof_rib(0.92))
+  | mat("metal_mullion_dark", color=(0.24, 0.22, 0.21), metallic=0.86, roughness=0.32)
+  | group("planning/roof")
+
+# Continuous Clerestory Glass Ribbon sealing main curtain walls seamlessly to soaring wing soffit
+clerestory_n = sheet(
+  [
+    [(-29.0 + 58.0 * i / 20, 17.4, 17.42) for i in range(21)],
+    [(-29.0 + 58.0 * i / 20, 17.4, wing_z((7.0 + 58.0 * i / 20) / 72.0, 0.837) - 0.32) for i in range(21)]
+  ],
+  t=0.08
+)
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.30), metallic=0.06, roughness=0.04, alpha=0.30, double_sided=true)
   | group("planning/glass")
 
-glass_south_upper = box(60.0, 0.10, 8.9, at=(0, -15.2, 12.45))
-  | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.36), metallic=0.08, roughness=0.05, alpha=0.36, double_sided=true)
+clerestory_s = sheet(
+  [
+    [(-29.0 + 58.0 * i / 20, -14.8, 17.42) for i in range(21)],
+    [(-29.0 + 58.0 * i / 20, -14.8, wing_z((7.0 + 58.0 * i / 20) / 72.0, 0.065) - 0.32) for i in range(21)]
+  ],
+  t=0.08
+)
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.30), metallic=0.06, roughness=0.04, alpha=0.30, double_sided=true)
   | group("planning/glass")
 
-glass_ground_n = box(50.0, 0.10, 5.7, at=(0, 4.6, 3.95))
-  | mat("glass_curtain_cyan", color=(0.66, 0.83, 0.90, 0.36), metallic=0.08, roughness=0.05, alpha=0.36, double_sided=true)
+clerestory_w = sheet(
+  [
+    [(-29.0, -14.8 + 32.2 * j / 12, 17.42) for j in range(13)],
+    [(-29.0, -14.8 + 32.2 * j / 12, wing_z(0.097, (2.7 + 32.2 * j / 12) / 41.7) - 0.32) for j in range(13)]
+  ],
+  t=0.08
+)
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.30), metallic=0.06, roughness=0.04, alpha=0.30, double_sided=true)
   | group("planning/glass")
 
-# 4. Layer 2 Real 3D Champagne-Bronze Mullions & Horizontal Structural Transoms
-_mull_up = box(0.16, 0.36, 9.0, z0=8.0) | mat("metal_mullion_dark", color=(0.28, 0.24, 0.20), metallic=0.86, roughness=0.30)
-inst(_mull_up, at=[(-28.0 + i * 2.8, 19.24, 0) for i in range(21)], name="mull_n_up", group="planning/frame")
-inst(_mull_up, at=[(-28.0 + i * 2.8, -15.24, 0) for i in range(21)], name="mull_s_up", group="planning/frame")
+clerestory_e = sheet(
+  [
+    [(29.0, -14.8 + 32.2 * j / 12, 17.42) for j in range(13)],
+    [(29.0, -14.8 + 32.2 * j / 12, wing_z(0.903, (2.7 + 32.2 * j / 12) / 41.7) - 0.32) for j in range(13)]
+  ],
+  t=0.08
+)
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.30), metallic=0.06, roughness=0.04, alpha=0.30, double_sided=true)
+  | group("planning/glass")
 
-_mull_g = box(0.14, 0.28, 5.8, z0=1.05) | mat("metal_mullion_dark", color=(0.28, 0.24, 0.20), metallic=0.86, roughness=0.30)
-inst(_mull_g, at=[(-24.0 + i * 3.0, 4.64, 0) for i in range(17)], name="mull_n_g", group="planning/frame")
+# Central Elevated Parametric Skylight Atrium Monitor (X: -18.5..+18.5, Y: -4.5..+10.5, Z up to 22.4m)
+skylight_crown = box(37.6, 15.6, 0.56, at=(0, 3.0, 22.15))
+  | bevel(vertical, 1.0, segs=2)
+  | cut(box(34.4, 12.4, 1.2, at=(0, 3.0, 22.15)))
+  | mat("metal_pearl_white", color=(0.93, 0.94, 0.95), metallic=0.34, roughness=0.28)
+  | group("planning/roof")
 
-transom_n1 = box(60.2, 0.36, 0.18, at=(0, 19.24, 11.0)) | mat("metal_mullion_dark", color=(0.28, 0.24, 0.20), metallic=0.86, roughness=0.30) | group("planning/frame")
-transom_n2 = box(60.2, 0.36, 0.18, at=(0, 19.24, 14.0)) | mat("metal_mullion_dark", color=(0.28, 0.24, 0.20), metallic=0.86, roughness=0.30) | group("planning/frame")
+skylight_wall_glass = box(36.4, 14.4, 3.4, at=(0, 3.0, 20.3))
+  | cut(box(35.8, 13.8, 3.8, at=(0, 3.0, 20.3)))
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.30), metallic=0.08, roughness=0.04, alpha=0.30, double_sided=true)
+  | group("planning/glass")
 
-# 5. Layer 3 Visible Interior — Masterplan Sand-Table with 3D Miniature City Relief + Halo Ring Chandelier!
-mezz_deck = box(54.0, 10.0, 0.45, at=(0, -8.5, 12.6))
-  | mat("wood_birch", color=(0.78, 0.66, 0.48), metallic=0.0, roughness=0.58)
-  | group("planning/interior")
+skylight_top_glass = box(34.6, 12.6, 0.14, at=(0, 3.0, 22.26))
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.08, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("planning/glass")
 
-sandtable_base = cyl(7.4, 1.1, segs=36, at=(0, 6.0, 8.6))
-  | mat("concrete_dark", color=(0.22, 0.24, 0.27), metallic=0.15, roughness=0.65)
-  | group("planning/interior")
+_sky_louver = box(0.18, 14.2, 0.62, z0=22.20) | mat("metal_champagne", color=(0.84, 0.74, 0.56), metallic=0.88, roughness=0.30)
+inst(_sky_louver, at=[(-16.0 + i * 2.0, 3.0, 0) for i in range(17)], name="skylight_louver", group="planning/roof")
 
-sandtable_glow = cyl(6.6, 0.35, segs=36, at=(0, 6.0, 9.25))
-  | mat("glow_cool_cyan", color=(0.55, 0.90, 1.0), emissive=(0.35, 0.80, 1.0), emissive_strength=1.8, roughness=0.3)
+skylight_cove = box(34.8, 12.8, 0.16, at=(0, 3.0, 21.85))
+  | cut(box(34.2, 12.2, 0.4, at=(0, 3.0, 21.85)))
+  | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.9, roughness=0.28)
   | group("planning/glow")
 
-# Miniature 3D architectural city towers on the planning sand-table
-_mini_tower = box(0.65, 0.65, 1.6, z0=9.42) | mat("metal_pearl_white", color=(0.94, 0.95, 0.98), metallic=0.3, roughness=0.3)
-inst(_mini_tower, at=[(-2.5, 7.2, 0), (-1.2, 7.6, 0), (0.5, 7.4, 0), (2.2, 6.8, 0), (-1.8, 4.6, 0), (1.4, 4.4, 0)], name="mini_city", group="planning/interior")
+# Roof Wing Eco-Green Promenades flanking the Skylight (5th Facade with Teak Walkways, Curbs & Glass Rails)
+roof_green_w = sheet(
+  [[(-30.5 + 8.5 * i / 5, -6.5 + 17.0 * j / 8, wing_z((5.5 + 8.5 * i / 5) / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 0.24) for i in range(6)] for j in range(9)],
+  t=0.22
+)
+  | smooth(angle=45)
+  | mat("turf_garden", color=(0.32, 0.57, 0.34), metallic=0.0, roughness=0.86)
+  | group("planning/terraces")
 
-# Suspended architectural illuminated halo ring chandelier floating above the sand-table
-halo_chandelier = torus(6.2, 0.22) | move(0, 6.0, 15.1)
-  | mat("glow_warm_amber", color=(1.0, 0.92, 0.72), emissive=(1.0, 0.84, 0.50), emissive_strength=2.2, roughness=0.3)
+roof_walk_w = sheet(
+  [[(-22.0 + 2.2 * i / 2, -6.5 + 17.0 * j / 8, wing_z((14.0 + 2.2 * i / 2) / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 0.22) for i in range(3)] for j in range(9)],
+  t=0.18
+)
+  | smooth(angle=45)
+  | mat("wood_teak", color=(0.58, 0.42, 0.28), metallic=0.0, roughness=0.68)
+  | group("planning/terraces")
+
+roof_curb_w_outer = tube([(-30.6, -6.5 + 17.0 * j / 8, wing_z(5.4 / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 0.30) for j in range(9)], r=0.18) | mat("metal_pearl_white", color=(0.93, 0.94, 0.95), metallic=0.32, roughness=0.30) | group("planning/terraces")
+roof_rail_w = sheet(
+  [
+    [(-30.6, -6.5 + 17.0 * j / 8, wing_z(5.4 / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 0.36) for j in range(9)],
+    [(-30.6, -6.5 + 17.0 * j / 8, wing_z(5.4 / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 1.32) for j in range(9)]
+  ],
+  t=0.06
+)
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("planning/glass")
+
+roof_green_e = sheet(
+  [[(22.0 + 8.5 * i / 5, -6.5 + 17.0 * j / 8, wing_z((58.0 + 8.5 * i / 5) / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 0.24) for i in range(6)] for j in range(9)],
+  t=0.22
+)
+  | smooth(angle=45)
+  | mat("turf_garden", color=(0.32, 0.57, 0.34), metallic=0.0, roughness=0.86)
+  | group("planning/terraces")
+
+roof_walk_e = sheet(
+  [[(19.8 + 2.2 * i / 2, -6.5 + 17.0 * j / 8, wing_z((55.8 + 2.2 * i / 2) / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 0.22) for i in range(3)] for j in range(9)],
+  t=0.18
+)
+  | smooth(angle=45)
+  | mat("wood_teak", color=(0.58, 0.42, 0.28), metallic=0.0, roughness=0.68)
+  | group("planning/terraces")
+
+roof_curb_e_outer = tube([(30.6, -6.5 + 17.0 * j / 8, wing_z(66.6 / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 0.30) for j in range(9)], r=0.18) | mat("metal_pearl_white", color=(0.93, 0.94, 0.95), metallic=0.32, roughness=0.30) | group("planning/terraces")
+roof_rail_e = sheet(
+  [
+    [(30.6, -6.5 + 17.0 * j / 8, wing_z(66.6 / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 0.36) for j in range(9)],
+    [(30.6, -6.5 + 17.0 * j / 8, wing_z(66.6 / 72.0, (11.0 + 17.0 * j / 8) / 41.7) + 1.32) for j in range(9)]
+  ],
+  t=0.06
+)
+  | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true)
+  | group("planning/glass")
+
+
+# =========================================================================
+# MODULE 6: High-Detail Panorama Exhibition Interior
+# =========================================================================
+# Central Masterplan Sandtable (X = 0, Y = 6.2) with Stepped Viewing Base & Mini City Landmarks
+st_step_1 = box(19.2, 13.2, 0.36, at=(0, 6.2, 8.56)) | bevel(vertical, 1.8, segs=3) | mat("concrete_dark", color=(0.20, 0.22, 0.25), metallic=0.14, roughness=0.68) | group("planning/interior")
+st_step_2 = box(17.4, 11.4, 0.42, at=(0, 6.2, 8.92)) | bevel(vertical, 1.5, segs=3) | mat("concrete_dark", color=(0.22, 0.24, 0.27), metallic=0.14, roughness=0.66) | group("planning/interior")
+st_cove = box(17.8, 11.8, 0.10, at=(0, 6.2, 8.76)) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.78, 0.38), emissive_strength=1.9, roughness=0.28) | group("planning/glow")
+
+sandtable_map = box(15.6, 9.8, 0.34, at=(0, 6.2, 9.26))
+  | bevel(vertical, 1.2, segs=3)
+  | mat("glow_sandtable_map", color=(0.82, 0.95, 1.0), emissive=(0.35, 0.82, 1.0), emissive_strength=1.7, roughness=0.35)
   | group("planning/glow")
 
-glow_upper_wall = box(52.0, 1.0, 5.8, at=(0, -11.5, 11.8))
-  | mat("glow_warm_amber", color=(1.0, 0.88, 0.62), emissive=(1.0, 0.78, 0.40), emissive_strength=1.7, roughness=0.4)
+# Miniature 3D architectural skyline cluster on the planning sandtable (rising from z = 9.40)
+_mt_tall = box(0.58, 0.58, 2.25, z0=9.40) | mat("metal_pearl_white", color=(0.95, 0.96, 0.98), metallic=0.36, roughness=0.26)
+_mt_mid = box(0.66, 0.66, 1.45, z0=9.40) | mat("metal_pearl_white", color=(0.94, 0.95, 0.97), metallic=0.34, roughness=0.28)
+_mt_low = box(0.75, 0.55, 0.85, z0=9.40) | mat("metal_champagne", color=(0.86, 0.76, 0.56), metallic=0.86, roughness=0.30)
+_mt_lotus = cyl(0.78, 0.58, segs=16, z0=9.40) | mat("metal_pearl_white", color=(0.96, 0.97, 0.99), metallic=0.38, roughness=0.24)
+
+inst(_mt_tall, at=[(-3.2, 9.1, 0), (-1.9, 9.4, 0), (-0.4, 9.2, 0), (1.1, 9.3, 0), (2.5, 8.9, 0)], name="mini_north_tall", group="planning/interior")
+inst(_mt_mid, at=[(-4.4, 8.2, 0), (-2.6, 8.4, 0), (0.3, 8.3, 0), (2.0, 8.0, 0), (3.6, 7.8, 0), (-3.8, 3.6, 0), (-2.1, 3.2, 0), (0.2, 3.0, 0), (2.4, 3.3, 0)], name="mini_city_mid", group="planning/interior")
+inst(_mt_low, at=[(-5.4, 6.2, 0), (-4.6, 4.8, 0), (-1.2, 4.2, 0), (1.4, 4.0, 0), (-0.8, 7.6, 0), (1.6, 6.8, 0)], name="mini_city_low", group="planning/interior")
+inst(_mt_lotus, at=[(4.2, 6.4, 0), (4.8, 5.2, 0), (3.8, 4.4, 0)], name="mini_island", group="planning/interior")
+mini_silicon = box(0.75, 0.75, 0.75, at=(5.1, 3.5, 9.78)) | mat("metal_iridescent_blue", color=(0.18, 0.46, 0.78), metallic=0.90, roughness=0.20) | group("planning/interior")
+
+# Double Concentric Floating Warm Halo Chandeliers + Cedar Ceiling Louvers
+halo_outer = torus(7.8, 0.22) | move(0, 6.2, 16.05) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.80, 0.42), emissive_strength=2.1, roughness=0.28) | group("planning/glow")
+halo_outer_trim = torus(8.08, 0.08) | move(0, 6.2, 16.05) | mat("metal_champagne", color=(0.86, 0.76, 0.56), metallic=0.88, roughness=0.28) | group("planning/interior")
+halo_inner = torus(4.6, 0.16) | move(0, 6.2, 15.35) | mat("glow_cove_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.80, 0.42), emissive_strength=2.1, roughness=0.28) | group("planning/glow")
+halo_inner_trim = torus(4.82, 0.07) | move(0, 6.2, 15.35) | mat("metal_champagne", color=(0.86, 0.76, 0.56), metallic=0.88, roughness=0.28) | group("planning/interior")
+
+_ceil_rib = box(54.0, 0.22, 0.48, z0=16.75) | mat("wood_cedar", color=(0.68, 0.49, 0.30), metallic=0.0, roughness=0.64)
+inst(_ceil_rib, at=[(0, -12.0 + i * 2.0, 0) for i in range(15)], name="interior_ceil_rib", group="planning/interior")
+
+# Curved Panoramic Digital Masterplan Screen Wall behind the Sandtable (Y: -8.2 .. -11.4, Z: 8.5 .. 15.6)
+exhibit_curved_wall = sheet(
+  [
+    [(-20.0 + 40.0 * i / 20, -8.2 - 3.2 * sin(pi * i / 20), 8.6) for i in range(21)],
+    [(-20.0 + 40.0 * i / 20, -8.2 - 3.2 * sin(pi * i / 20), 15.5) for i in range(21)]
+  ],
+  t=0.28
+)
+  | smooth(angle=45)
+  | mat("glow_exhibit_main", color=(0.85, 0.96, 1.0), emissive=(0.45, 0.86, 1.0), emissive_strength=1.6, roughness=0.35)
   | group("planning/glow")
 
-glow_ground_lobby = box(44.0, 1.2, 4.2, at=(0, 1.5, 3.6))
-  | mat("glow_warm_amber", color=(1.0, 0.86, 0.58), emissive=(1.0, 0.75, 0.38), emissive_strength=1.7, roughness=0.4)
-  | group("planning/glow")
+exhibit_frame_top = tube([(-20.1 + 40.2 * i / 20, -8.15 - 3.2 * sin(pi * i / 20), 15.56) for i in range(21)], r=0.14) | mat("metal_mullion_dark", color=(0.24, 0.21, 0.18), metallic=0.86, roughness=0.30) | group("planning/interior")
+exhibit_frame_bot = tube([(-20.1 + 40.2 * i / 20, -8.15 - 3.2 * sin(pi * i / 20), 8.54) for i in range(21)], r=0.14) | mat("metal_mullion_dark", color=(0.24, 0.21, 0.18), metallic=0.86, roughness=0.30) | group("planning/interior")
 
-glow_cantilever_soffit = box(56.0, 0.4, 0.25, at=(0, 18.0, 6.68))
-  | mat("glow_warm_amber", color=(1.0, 0.88, 0.64), emissive=(1.0, 0.80, 0.44), emissive_strength=1.9, roughness=0.35)
-  | group("planning/glow")
+# U-Shaped Mezzanine Viewing Gallery + Open-Riser Grand Staircase + Interior Steel Columns
+mezz_deck_s = box(52.0, 6.2, 0.42, at=(0, -11.2, 12.6)) | mat("wood_birch", color=(0.80, 0.68, 0.50), metallic=0.0, roughness=0.56) | group("planning/interior")
+mezz_deck_e = box(6.0, 14.0, 0.42, at=(23.0, -1.2, 12.6)) | mat("wood_birch", color=(0.80, 0.68, 0.50), metallic=0.0, roughness=0.56) | group("planning/interior")
+mezz_rail_s = box(40.0, 0.06, 1.08, at=(-3.0, -8.12, 13.32)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true) | group("planning/glass")
+mezz_rail_e = box(0.06, 14.0, 1.08, at=(20.02, -1.2, 13.32)) | mat("glass_vitrine", color=(0.76, 0.90, 0.96, 0.28), metallic=0.06, roughness=0.04, alpha=0.28, double_sided=true) | group("planning/glass")
+
+_stair_step = box(3.2, 0.54, 0.14, z0=0) | mat("wood_cedar", color=(0.70, 0.52, 0.34), metallic=0.0, roughness=0.60)
+inst(_stair_step, at=[(-22.5, 4.4 - i * 0.64, 8.56 + i * 0.30) for i in range(14)], name="grand_stair", group="planning/interior")
+
+_int_col = cyl(0.22, 9.15, segs=12, z0=8.38) | mat("metal_mullion_dark", color=(0.24, 0.21, 0.19), metallic=0.86, roughness=0.30)
+inst(_int_col, at=[(-21.0, 14.2, 0), (-7.0, 14.2, 0), (7.0, 14.2, 0), (21.0, 14.2, 0), (-21.0, -4.5, 0), (-7.0, -4.5, 0), (7.0, -4.5, 0), (21.0, -4.5, 0)], name="hall_col", group="planning/interior")

@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import { lngLatToLocalXZ } from '../geo/coords';
 import type { SolarState, XinglongGeoBundle } from '../geo/types';
 import { applyMetricBoxUVs, type ArchitecturalTextureLibrary } from './textures';
+import {
+  UNICORN_CORE_LAWN_XZ,
+  generateUnicornCuratedPlants,
+  getUnicornGroundY,
+  isInsideUnicornCorePlot,
+  isUnicornPlantingExcluded,
+} from './unicornLandscape';
 
 export interface DenseVegetationSystem {
   group: THREE.Group;
@@ -74,6 +81,8 @@ export function createParkZoneTester(bundle: XinglongGeoBundle): (x: number, z: 
     const r = indexRing(islet);
     if (r) rings.push(r);
   }
+  const unicornRing = indexRing(UNICORN_CORE_LAWN_XZ);
+  if (unicornRing) rings.push(unicornRing);
 
   return (x: number, z: number) => {
     for (let i = 0; i < rings.length; i++) {
@@ -372,6 +381,7 @@ function createTrunkGeo(): THREE.BufferGeometry {
 
 interface PlantInstance {
   x: number;
+  y: number;
   z: number;
   scale: number;
   isPark: boolean;
@@ -399,7 +409,7 @@ export function createDenseVegetation(
   const isParkZone = createParkZoneTester(bundle);
 
   const buckets: PlantInstance[][] = [[], [], [], [], [], []];
-  const trunkItems: [number, number, number][] = [];
+  const trunkItems: [number, number, number, number][] = [];
   const outsidePlants: [number, number, number, boolean][] = [];
 
   // Spatial thinning grid for non-park urban plants (compensated by slight scale bump for identical fullness)
@@ -408,15 +418,19 @@ export function createDenseVegetation(
   const URBAN_TREE_CELL = 9.6;
   const URBAN_SHRUB_CELL = 7.0;
 
-  for (const [x, z, scale, rawKind] of bundle.vegetation ?? []) {
-    // Keep relocated Unicorn Island Pavilion 3 (1416.2, 212.1) footprint strictly clear of trees
-    if (Math.hypot(x - 1416.2, z - 212.1) < 51.0) continue;
+  const allPlants = [...(bundle.vegetation ?? []), ...generateUnicornCuratedPlants()];
 
-    const isPark = isParkZone(x, z);
+  for (const [x, z, scale, rawKind] of allPlants) {
+    const inUnicorn = isInsideUnicornCorePlot(x, z);
+    // Protect all 3 Unicorn Island pavilion plazas, water basins, sunken amphitheater, bridges & S-curve paths
+    if (inUnicorn && isUnicornPlantingExcluded(x, z)) continue;
+
+    const isPark = inUnicorn || isParkZone(x, z);
+    const groundY = inUnicorn ? Math.max(0, getUnicornGroundY(x, z) - 0.10) : 0;
 
     if (isPark) {
       if (rawKind === 3) {
-        buckets[3].push({ x, z, scale, isPark: true, extraFlag: 0 });
+        buckets[3].push({ x, y: groundY, z, scale, isPark: true, extraFlag: 0 });
         continue;
       }
 
@@ -427,7 +441,18 @@ export function createDenseVegetation(
 
       let outKind = 0;
       let extraFlag = 0;
-      if (rawKind === 1) {
+      if (inUnicorn) {
+        // Refined Unicorn Island botanical palette: lush emerald camphor/cypress + restrained gold ginkgo & soft blossom
+        if (rawKind === 1) {
+          outKind = 1;
+        } else if (rawKind === 2 || goldGrove > 0.61) {
+          outKind = 2;
+        } else if (rawKind === 5 || blushGrove > 0.72) {
+          outKind = 5;
+        } else {
+          outKind = 0;
+        }
+      } else if (rawKind === 1) {
         outKind = 1;
         // Authentic Chengdu waterfront autumn rust-amber Dawn Redwood groves in red pockets
         extraFlag = redGrove > 0.67 ? 1 : 0;
@@ -441,8 +466,8 @@ export function createDenseVegetation(
         outKind = 0; // Rich layered emerald Camphor / lakeside forest base
       }
 
-      buckets[outKind].push({ x, z, scale, isPark: true, extraFlag });
-      trunkItems.push([x, z, scale]);
+      buckets[outKind].push({ x, y: groundY, z, scale, isPark: true, extraFlag });
+      trunkItems.push([x, groundY, z, scale]);
     } else {
       const isShrub = rawKind === 3;
       const cell = isShrub ? URBAN_SHRUB_CELL : URBAN_TREE_CELL;
@@ -459,7 +484,7 @@ export function createDenseVegetation(
       outsidePlants.push([x, z, cleanScale, isShrub]);
 
       if (isShrub) {
-        buckets[3].push({ x, z, scale: cleanScale, isPark: false, extraFlag: 0 });
+        buckets[3].push({ x, y: 0, z, scale: cleanScale, isPark: false, extraFlag: 0 });
       } else {
         // Predominantly green outside the waterfront park, with sparse tasteful Chengdu golden Ginkgo pockets (~5-8%)
         const keepConifer =
@@ -471,8 +496,8 @@ export function createDenseVegetation(
         } else if (urbanGold > 0.68) {
           outKind = 2;
         }
-        buckets[outKind].push({ x, z, scale: cleanScale, isPark: false, extraFlag: 0 });
-        trunkItems.push([x, z, cleanScale]);
+        buckets[outKind].push({ x, y: 0, z, scale: cleanScale, isPark: false, extraFlag: 0 });
+        trunkItems.push([x, 0, z, cleanScale]);
       }
     }
   }
@@ -592,15 +617,15 @@ export function createDenseVegetation(
   if (trunkItems.length > 0) {
     const trunkGeo = createTrunkGeo();
     disposables.push(trunkGeo);
-    const cells = chunkItems(trunkItems, (it) => it[0], (it) => it[1], 4);
+    const cells = chunkItems(trunkItems, (it) => it[0], (it) => it[2], 4);
     cells.forEach((cell, ci) => {
       const inst = new THREE.InstancedMesh(trunkGeo, barkMat, cell.length);
       inst.name = `veg_trunks_${ci}`;
       inst.castShadow = false;
       inst.receiveShadow = true;
       for (let i = 0; i < cell.length; i++) {
-        const [x, z, sc] = cell[i];
-        dummy.position.set(x, 0, z);
+        const [x, y, z, sc] = cell[i];
+        dummy.position.set(x, y, z);
         dummy.rotation.set(0, ((ci * 97 + i) * 1.618) % 6.283, 0);
         dummy.scale.set(sc, sc, sc);
         dummy.updateMatrix();
@@ -641,7 +666,7 @@ export function createDenseVegetation(
         const yStretch = item.isPark
           ? 0.90 + ((seedIdx * 37) % 10) * 0.022
           : 0.93 + ((seedIdx * 29) % 8) * 0.018;
-        dummy.position.set(item.x, 0, item.z);
+        dummy.position.set(item.x, item.y, item.z);
         dummy.rotation.set(0, yaw, 0);
         dummy.scale.set(item.scale, item.scale * yStretch, item.scale);
         dummy.updateMatrix();

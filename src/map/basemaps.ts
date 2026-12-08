@@ -1,5 +1,5 @@
 import type maplibregl from 'maplibre-gl';
-import type { BasemapMode, SolarState } from '../geo/types';
+import type { BasemapMode, SolarState, XinglongGeoBundle } from '../geo/types';
 
 const OPENFREEMAP_POSITRON = 'https://tiles.openfreemap.org/styles/positron';
 const OPENFREEMAP_DARK = 'https://tiles.openfreemap.org/styles/dark';
@@ -116,10 +116,19 @@ function buildBasemapGreenPattern(
  * - Seamless botanical stipple-textured fill-pattern on all far-field parks, meadows & woodlands
  * - Softened third-party labels and crisp minimalist far-field 3D extrusions
  */
+function closeGeoRing(ring: [number, number][]): [number, number][] {
+  if (ring.length < 3) return ring;
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  if (first[0] === last[0] && first[1] === last[1]) return ring;
+  return [...ring, [first[0], first[1]]];
+}
+
 export function enhanceBasemapLayers(
   map: maplibregl.Map,
   mode: BasemapMode,
   exclusions: GeoJSON.FeatureCollection,
+  lake?: XinglongGeoBundle['lake'],
 ): void {
   if (mode === 'satellite') return;
 
@@ -193,6 +202,43 @@ export function enhanceBasemapLayers(
       }
     } catch {
       // Skip any layer whose paint schema doesn't support a given property
+    }
+  }
+
+  // Mask out stale OpenFreeMap vector footpaths/roads crossing inside Xinglong Lake so they never bleed
+  // through our translucent 3D water surface or the bookstore's clear underwater viewing window!
+  if (lake && lake.outer.length >= 4) {
+    const lakePolygon: GeoJSON.Feature<GeoJSON.Polygon> = {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [closeGeoRing(lake.outer), ...lake.holes.filter((h) => h.length >= 3).map(closeGeoRing)],
+      },
+    };
+    const existingSrc = map.getSource('xinglong-lake-mask-src') as maplibregl.GeoJSONSource | undefined;
+    if (existingSrc) {
+      existingSrc.setData(lakePolygon);
+    } else {
+      map.addSource('xinglong-lake-mask-src', {
+        type: 'geojson',
+        data: lakePolygon,
+      });
+    }
+    if (!map.getLayer('xinglong-lake-basemap-mask')) {
+      map.addLayer(
+        {
+          id: 'xinglong-lake-basemap-mask',
+          type: 'fill',
+          source: 'xinglong-lake-mask-src',
+          paint: {
+            'fill-color': isDark ? '#0b1c28' : '#1f5063',
+            'fill-opacity': 1,
+            'fill-antialias': true,
+          },
+        },
+        map.getLayer('xinglong-3d-layer') ? 'xinglong-3d-layer' : undefined,
+      );
     }
   }
 
@@ -311,7 +357,12 @@ export function syncBasemapSolarTint(
       if (layer.type === 'background') {
         map.setPaintProperty(layer.id, 'background-color', bgHex);
       } else if (layer.type === 'fill') {
-        if (srcLayer === 'water' || id === 'water' || id.startsWith('water_')) {
+        if (
+          id === 'xinglong-lake-basemap-mask' ||
+          srcLayer === 'water' ||
+          id === 'water' ||
+          id.startsWith('water_')
+        ) {
           map.setPaintProperty(layer.id, 'fill-color', waterHex);
         } else if (id === 'building' || srcLayer === 'building') {
           map.setPaintProperty(layer.id, 'fill-color', bldgHex);

@@ -13,6 +13,7 @@ import { createLandShoreDistanceMap, createMasterplanTurfMaterial } from './turf
 import { createUrbanGreenbeltTurf } from './urbanGreenbeltTurf';
 import { createDenseVegetation } from './vegetation';
 import { createUrbanRoadscape } from './urbanRoads';
+import { isInsideUnicornCorePlot } from './unicornLandscape';
 import { WATER_LEVEL_Y } from './water';
 import { createWaterfrontPark } from './waterfrontPark';
 
@@ -1122,11 +1123,13 @@ export function createContextWorld(
     turfRoofMat,
   );
 
-  // 1A + 1B. All 60 Real OSM Buildings + 1,846 Compound Buildings batched together into ~16 clean draw calls!
-  if (bundle.contextBuildings.length > 0 || bundle.osmBuildings.length > 0) {
+  // 1A + 1B. All 60 Real OSM Buildings + Compound Buildings batched together into ~16 clean draw calls!
+  // Filter out generic procedural NW/SE placeholder buildings inside Unicorn Island's ecological park plot.
+  const filteredContextBuildings = bundle.contextBuildings.filter((b) => !isInsideUnicornCorePlot(b.x, b.z));
+  if (filteredContextBuildings.length > 0 || bundle.osmBuildings.length > 0) {
     const bldgAccs = makeBuildingAccumulators();
     emitOsmBuildingsIntoAccumulators(bundle.osmBuildings, bldgAccs);
-    emitCompoundBuildingsIntoAccumulators(bundle.contextBuildings, bldgAccs);
+    emitCompoundBuildingsIntoAccumulators(filteredContextBuildings, bldgAccs);
 
     for (const style of COMPOUND_STYLES) {
       const geo = accToGeo(bldgAccs.wallAccs[style], true);
@@ -1200,9 +1203,15 @@ export function createContextWorld(
   compoundRoadsGroup.name = 'compound_roads_group';
   group.add(compoundRoadsGroup);
 
-  if ((bundle.compoundRoads && bundle.compoundRoads.length > 0) || (bundle.compoundPlazas && bundle.compoundPlazas.length > 0)) {
+  const filteredCompoundRoads = (bundle.compoundRoads ?? []).filter(
+    ([x1, z1, x2, z2]) =>
+      !isInsideUnicornCorePlot(x1, z1) &&
+      !isInsideUnicornCorePlot(x2, z2) &&
+      !isInsideUnicornCorePlot((x1 + x2) * 0.5, (z1 + z2) * 0.5),
+  );
+  if (filteredCompoundRoads.length > 0 || (bundle.compoundPlazas && bundle.compoundPlazas.length > 0)) {
     const { curbAcc, asphaltAcc, dashAcc, plazaWalkAcc } = buildCompoundRoadMeshes(
-      bundle.compoundRoads ?? [],
+      filteredCompoundRoads,
       bundle.compoundPlazas ?? [],
     );
     for (const [acc, mat, nm] of [

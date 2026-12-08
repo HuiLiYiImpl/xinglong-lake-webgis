@@ -14,6 +14,7 @@ import type { DroneSimulationEngine } from '../drone/simulation';
 import type { DroneLayerVisibility, ProjectedDroneTag } from '../drone/types';
 import { AtmospherePipeline } from './atmospherePipeline';
 import { createAtmosphereWorld, type AtmosphereWorldSystem } from './atmosphereWorld';
+import { createBookstoreEcology, type BookstoreEcologySystem } from './bookstoreEcology';
 import { createContextWorld, type ContextWorldSystem } from './contextWorld';
 import { createDroneWorld, type DroneWorldSystem } from './droneWorld';
 import { createMaterialRegistry, upgradeLandmarkMaterials, type MaterialRegistry } from './materials';
@@ -53,6 +54,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
   private atmosphereWorld: AtmosphereWorldSystem | null = null;
   private texLib: ArchitecturalTextureLibrary | null = null;
   private water: DynamicWaterSystem;
+  private bookstoreEcology: BookstoreEcologySystem;
   private contextWorld: ContextWorldSystem | null = null;
   private droneEngine: DroneSimulationEngine | null = null;
   private droneWorld: DroneWorldSystem | null = null;
@@ -169,10 +171,12 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     this.bundle = bundle;
     this.materials = createMaterialRegistry();
     this.water = createXinglongWater(bundle);
+    this.bookstoreEcology = createBookstoreEcology();
     this.landmarksGroup = new THREE.Group();
     this.landmarksGroup.name = 'forma_landmarks';
 
     this.scene.add(this.water.group);
+    this.scene.add(this.bookstoreEcology.group);
     this.scene.add(this.landmarksGroup);
 
     // Precompute 3D label anchors for the minimalist landmark pills
@@ -503,6 +507,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     }
 
     this.water.update(timeSec, this.solar, this.camera.position);
+    this.bookstoreEcology.update(timeSec, this.solar, this.camera.position);
     this.contextWorld?.updateAnimation(timeSec);
     if (this.droneEngine && this.droneWorld) {
       this.droneEngine.step(dtSec);
@@ -538,12 +543,14 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
           bufH,
           () => {
             this.water.group.visible = false;
+            this.bookstoreEcology.setReflectionPassMode(true);
             this.contextWorld?.setReflectionPassMode(true);
             this.atmosphereWorld?.setReflectionPassMode(true);
             this.droneWorld?.setReflectionPassMode(true);
           },
           () => {
             this.water.group.visible = true;
+            this.bookstoreEcology.setReflectionPassMode(false);
             this.contextWorld?.setReflectionPassMode(false);
             this.atmosphereWorld?.setReflectionPassMode(false);
             this.droneWorld?.setReflectionPassMode(false);
@@ -694,6 +701,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     this.atmosphereWorld?.dispose();
     this.texLib?.dispose();
     this.water.dispose();
+    this.bookstoreEcology.dispose();
     this.contextWorld?.dispose();
     this.droneWorld?.dispose();
     this.renderer?.dispose();

@@ -3,6 +3,7 @@ import { lngLatToLocalXZ } from '../geo/coords';
 import { BOOKSTORE_UNDERWATER_CENTER } from '../geo/landmarks';
 import type { SolarState, TributaryWaterData, XinglongGeoBundle } from '../geo/types';
 import { getSharedNoiseTexture } from './noiseTex';
+import { UNICORN_OCULUS_POOL, UNICORN_WATER_BASINS } from './unicornLandscape';
 
 export const WATER_LEVEL_Y = 0.16;
 
@@ -747,7 +748,7 @@ const WATER_FRAG = /* glsl */ `
 
     // 4. Crisp Voronoi Solar Caustics on Shallow Lakebed & Underwater Bookstore
     float distBook = length(vWorldPos.xz - uBookstoreXZ);
-    float bookClear = (1.0 - smoothstep(9.0, 26.0, distBook)) * (1.0 - isPool) * (1.0 - isRiver);
+    float bookClear = (1.0 - smoothstep(15.0, 32.0, distBook)) * (1.0 - isPool) * (1.0 - isRiver);
     float shallowCausticMask = (1.0 - smoothstep(0.5, 13.0, nearDistM)) * (1.0 - smoothstep(140.0, 560.0, camDist));
     float causticZone = clamp(shallowCausticMask * 0.58 + bookClear * 1.15, 0.0, 1.2) * (1.0 - isPool);
     if (causticZone > 0.01) {
@@ -848,7 +849,7 @@ const WATER_FRAG = /* glsl */ `
     float reflWeight = clamp(fresnel * mix(0.52, 0.96, isPool), skyBaseMin, skyReflCap);
     // Keep 3D architecture, pier, bridges, sailboats & trees reflected crisply in Raytrace mode!
     reflWeight = max(reflWeight, planarCoverage * mix(0.36 + 0.26 * (1.0 - V.y), 0.72, isPool));
-    reflWeight *= (1.0 - bookClear * 0.55);
+    reflWeight *= (1.0 - bookClear * 0.62);
 
     vec3 col = mix(waterBody, envRefl, reflWeight) + sunSpec + nightRefl;
 
@@ -868,7 +869,7 @@ const WATER_FRAG = /* glsl */ `
     float alpha = mix(0.97, 0.88, pow(shallowMask, 1.25) * 0.45);
     alpha *= mix(0.55, 1.0, smoothstep(0.0, 1.35, nearDistM));
     alpha = mix(alpha, 0.94, isPool);
-    alpha = mix(alpha, 0.30, bookClear);
+    alpha = mix(alpha, 0.24, bookClear);
 
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
@@ -962,6 +963,7 @@ export function createXinglongWater(bundle: XinglongGeoBundle): DynamicWaterSyst
   group.add(lakeMesh);
 
   const allMats: THREE.ShaderMaterial[] = [lakeMat];
+  const planarMats: THREE.ShaderMaterial[] = [lakeMat];
   const extraGeos: THREE.BufferGeometry[] = [];
   const extraTextures: THREE.Texture[] = [];
 
@@ -973,6 +975,43 @@ export function createXinglongWater(bundle: XinglongGeoBundle): DynamicWaterSyst
     poolMesh.frustumCulled = false;
     group.add(poolMesh);
     allMats.push(poolMat);
+    planarMats.push(poolMat);
+  }
+
+  // Unicorn Island Zaha Mirror Lagoons (planar-reflective water at WATER_LEVEL_Y + 0.06)
+  for (const basin of UNICORN_WATER_BASINS) {
+    if (basin.outer.length < 4) continue;
+    const bGeo = buildClippedPolygonGeo(basin.outer, basin.holes ?? [], WATER_LEVEL_Y + 0.06);
+    const bMat = createWaterMaterial(1.0, shoreMap);
+    let cx = 0;
+    let cz = 0;
+    for (const [px, pz] of basin.outer) {
+      cx += px;
+      cz += pz;
+    }
+    bMat.uniforms.uPoolCenter.value.set(cx / basin.outer.length, cz / basin.outer.length);
+    const bMesh = new THREE.Mesh(bGeo, bMat);
+    bMesh.name = basin.name;
+    bMesh.renderOrder = 10;
+    bMesh.frustumCulled = false;
+    group.add(bMesh);
+    extraGeos.push(bGeo);
+    allMats.push(bMat);
+    planarMats.push(bMat);
+  }
+
+  // Pavilion 2 Elevated Central Oculus Mirror Pool (y = 1.42m; sky/Fresnel reflective without y=0.16 planar parallax)
+  if (UNICORN_OCULUS_POOL.outer.length >= 4) {
+    const oGeo = buildClippedPolygonGeo(UNICORN_OCULUS_POOL.outer, UNICORN_OCULUS_POOL.holes ?? [], 1.42);
+    const oMat = createWaterMaterial(1.0, shoreMap);
+    oMat.uniforms.uPoolCenter.value.set(1450.2, 74.1);
+    const oMesh = new THREE.Mesh(oGeo, oMat);
+    oMesh.name = UNICORN_OCULUS_POOL.name;
+    oMesh.renderOrder = 11;
+    oMesh.frustumCulled = false;
+    group.add(oMesh);
+    extraGeos.push(oGeo);
+    allMats.push(oMat);
   }
 
   // Animated Flowing Tributaries within the Xinglong Lake 3D scene (Luxi River East Loop around Unicorn Island + local branches)
@@ -991,6 +1030,7 @@ export function createXinglongWater(bundle: XinglongGeoBundle): DynamicWaterSyst
       group.add(tMesh);
       extraGeos.push(tGeo);
       allMats.push(tMat);
+      planarMats.push(tMat);
     });
   }
 
@@ -1011,7 +1051,7 @@ export function createXinglongWater(bundle: XinglongGeoBundle): DynamicWaterSyst
       }
     },
     setReflection(texture: THREE.Texture, enabled: boolean) {
-      for (const m of allMats) {
+      for (const m of planarMats) {
         m.uniforms.uReflMap.value = enabled ? texture : fallbackReflTex;
         m.uniforms.uRaytrace.value = enabled ? 1.0 : 0.0;
       }
