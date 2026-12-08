@@ -4,6 +4,7 @@ import type { ArchitecturalTextureLibrary } from './textures';
 
 export interface UrbanRoadscapeSystem {
   group: THREE.Group;
+  setFlatRoadsVisible: (visible: boolean) => void;
   updateTheme: (solar: SolarState, basemap: BasemapMode) => void;
   updateAnimation: (timeSec: number) => void;
   dispose: () => void;
@@ -405,6 +406,10 @@ export function createUrbanRoadscape(
   });
   disposables.push(gateStoneMat, gateDarkMat, gateGlowMat);
 
+  const compoundPropsGroup = new THREE.Group();
+  compoundPropsGroup.name = 'compound_props_3d';
+  group.add(compoundPropsGroup);
+
   for (const [acc, mat, nm, cast] of [
     [gateStoneAcc, gateStoneMat, 'compound_gate_piers', true],
     [gateDarkAcc, gateDarkMat, 'compound_gate_canopies', true],
@@ -418,7 +423,7 @@ export function createUrbanRoadscape(
     m.castShadow = cast;
     m.receiveShadow = true;
     m.frustumCulled = false;
-    group.add(m);
+    compoundPropsGroup.add(m);
   }
 
   // 3. Municipal Boulevard Streetlights (2 InstancedMesh draw calls)
@@ -524,7 +529,7 @@ export function createUrbanRoadscape(
     bodyInst.instanceMatrix.needsUpdate = true;
     if (bodyInst.instanceColor) bodyInst.instanceColor.needsUpdate = true;
     cabinInst.instanceMatrix.needsUpdate = true;
-    group.add(bodyInst, cabinInst);
+    compoundPropsGroup.add(bodyInst, cabinInst);
   }
 
   // 4B. Animated Flowing 3D Traffic (~260 Sleek Sedans/SUVs Cruising Real OSM Avenues!)
@@ -652,15 +657,22 @@ export function createUrbanRoadscape(
   // Initialize starting frame positions immediately
   updateAnimation(0);
 
+  let baseRoadsVisible = true;
+
   return {
     group,
+    setFlatRoadsVisible(visible: boolean) {
+      publicRoadsGroup.visible = visible && baseRoadsVisible;
+    },
     updateAnimation,
     updateTheme(solar: SolarState, basemap: BasemapMode) {
       const g = solar.nightGlow;
       const isDark = basemap === 'dark' || solar.isDarkTheme;
       const goldenW = Math.max(0, 1 - Math.abs(solar.altitudeDeg - 10) / 16) * (1 - g);
 
-      publicRoadsGroup.visible = basemap !== 'satellite';
+      baseRoadsVisible = basemap !== 'satellite';
+      publicRoadsGroup.visible = baseRoadsVisible;
+      compoundPropsGroup.visible = baseRoadsVisible;
       avenueMat.color.setHex(basemap === 'dark' ? 0x566475 : isDark ? 0x8a97a6 : 0xcfd6de);
       streetMat.color.setHex(basemap === 'dark' ? 0x5c6a7a : isDark ? 0x909dac : 0xd6dde5);
 

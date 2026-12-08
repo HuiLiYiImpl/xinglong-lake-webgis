@@ -1,17 +1,125 @@
 import * as THREE from 'three';
-import type { SolarState } from '../geo/types';
+import { lngLatToLocalXZ } from '../geo/coords';
+import type { SolarState, XinglongGeoBundle } from '../geo/types';
 import { applyMetricBoxUVs, type ArchitecturalTextureLibrary } from './textures';
 
 export interface DenseVegetationSystem {
   group: THREE.Group;
+  /** Kept non-park urban plants [x, z, scale, isShrub] used to rasterize under-tree greenbelt turf. */
+  outsidePlants: [number, number, number, boolean][];
+  setShrubsVisible: (visible: boolean) => void;
   updateSolar: (solar: SolarState) => void;
   dispose: () => void;
 }
 
+interface IndexedRing {
+  pts: [number, number][];
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function indexRing(pts: [number, number][]): IndexedRing | null {
+  if (pts.length < 4) return null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of pts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return { pts, minX, maxX, minZ, maxZ };
+}
+
+function pointInRingXZ(x: number, z: number, ring: IndexedRing): boolean {
+  if (x < ring.minX || x > ring.maxX || z < ring.minZ || z > ring.maxZ) return false;
+  const pts = ring.pts;
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0];
+    const zi = pts[i][1];
+    const xj = pts[j][0];
+    const zj = pts[j][1];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * Exact spatial boundary test for Xinglong Lake Waterfront Park:
+ * wetlandRing + 10 lake islands + tributary islets + 5 adjacent park turfs.
+ */
+export function createParkZoneTester(bundle: XinglongGeoBundle): (x: number, z: number) => boolean {
+  const rings: IndexedRing[] = [];
+  if (bundle.park?.wetlandRing) {
+    const r = indexRing(bundle.park.wetlandRing);
+    if (r) rings.push(r);
+  }
+  for (const extra of bundle.park?.extraParkTurfs ?? []) {
+    const r = indexRing(extra);
+    if (r) rings.push(r);
+  }
+  for (const hole of bundle.lake.holes) {
+    const r = indexRing(hole.map(([lng, lat]) => lngLatToLocalXZ(lng, lat)));
+    if (r) rings.push(r);
+  }
+  for (const islet of bundle.lake.tributaryIslands ?? []) {
+    const r = indexRing(islet);
+    if (r) rings.push(r);
+  }
+
+  return (x: number, z: number) => {
+    for (let i = 0; i < rings.length; i++) {
+      if (pointInRingXZ(x, z, rings[i])) return true;
+    }
+    return false;
+  };
+}
+
+// Fast deterministic 2D spatial value noise for organic landscape groves & coherent green gradients
+function hash2(ix: number, iz: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function wNoise(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+
+function wFbm(x: number, z: number): number {
+  const n1 = wNoise(x, z);
+  const rx = x * 1.62 - z * 1.24 + 13.7;
+  const rz = x * 1.24 + z * 1.62 + 29.3;
+  const n2 = wNoise(rx, rz);
+  return n1 * 0.66 + n2 * 0.34;
+}
+
+function microHash(x: number, z: number, salt: number): number {
+  return hash2(Math.round(x * 1.7) + salt * 31, Math.round(z * 1.7) - salt * 17) - 0.5;
+}
+
 /**
  * Merges non-indexed BufferGeometries and bakes vertical ambient-occlusion vertex colors
- * (deep shaded lower/inner crown -> bright sunlit upper crown) so 100,000+ instanced trees
- * read as volumetric, richly layered multi-season park-city foliage.
+ * (deep shaded lower/inner crown -> bright sunlit upper crown) so instanced trees
+ * read as volumetric, richly layered park-city foliage.
  */
 function mergeWithFoliageAO(
   geos: THREE.BufferGeometry[],
@@ -116,7 +224,7 @@ function createConiferCrownGeo(): THREE.BufferGeometry {
   return mergeWithFoliageAO([c1, c2, c3, c4], 2.0, 14.2, 0.54, 1.14);
 }
 
-// Species 2: Luminous Golden Chengdu Ginkgo Tree (成都明金银杏)
+// Species 2: Luminous Golden Chengdu Ginkgo Tree (滨湖公园成片银杏林)
 function createGinkgoCrownGeo(): THREE.BufferGeometry {
   const c1 = new THREE.IcosahedronGeometry(3.05, 0);
   c1.scale(1.06, 1.12, 1.02);
@@ -137,10 +245,10 @@ function createGinkgoCrownGeo(): THREE.BufferGeometry {
   c4.scale(1.08, 0.80, 1.08);
   c4.translate(-0.7, 5.8, -1.55);
 
-  return mergeWithFoliageAO([c1, c2, c3, c4], 3.5, 10.6, 0.68, 1.15);
+  return mergeWithFoliageAO([c1, c2, c3, c4], 3.5, 10.6, 0.66, 1.14);
 }
 
-// Species 3: Dense Multi-Mound Ornamental Hedge & Flowering Shrub Cluster (密植灌木/绿篱)
+// Species 3: Dense Multi-Mound Ornamental Hedge & Understory Shrub Cluster (灌木/绿篱)
 function createShrubClusterGeo(): THREE.BufferGeometry {
   const s1 = new THREE.IcosahedronGeometry(2.15, 0);
   s1.scale(1.42, 0.66, 1.28);
@@ -164,7 +272,7 @@ function createShrubClusterGeo(): THREE.BufferGeometry {
   return mergeWithFoliageAO([s1, s2, s3, s4], 0.0, 2.5, 0.58, 1.12);
 }
 
-// Species 4: Sculptural Crimson / Flame-Amber Autumn Maple & Red-Tipped Foliage (红枫/秋色彩叶树)
+// Species 4: Sculptural Autumn Maple & Russet Foliage (滨湖公园红枫/秋色彩叶林)
 function createRedMapleCrownGeo(): THREE.BufferGeometry {
   const m1 = new THREE.IcosahedronGeometry(3.2, 0);
   m1.scale(1.26, 0.72, 1.20);
@@ -185,10 +293,10 @@ function createRedMapleCrownGeo(): THREE.BufferGeometry {
   m4.scale(1.16, 0.68, 1.14);
   m4.translate(0.35, 7.8, 0.4);
 
-  return mergeWithFoliageAO([m1, m2, m3, m4], 3.2, 9.6, 0.64, 1.16);
+  return mergeWithFoliageAO([m1, m2, m3, m4], 3.2, 9.6, 0.62, 1.15);
 }
 
-// Species 5: Graceful Spreading Sakura / Crepe-Myrtle / Begonia Blossom Tree (樱花/紫薇/海棠花树)
+// Species 5: Graceful Spreading Sakura / Begonia Blossom Tree (滨湖公园樱花/海棠花林)
 function createBlossomCrownGeo(): THREE.BufferGeometry {
   const b1 = new THREE.IcosahedronGeometry(3.15, 0);
   b1.scale(1.32, 0.64, 1.26);
@@ -218,30 +326,109 @@ function createTrunkGeo(): THREE.BufferGeometry {
   return g;
 }
 
+interface PlantInstance {
+  x: number;
+  z: number;
+  scale: number;
+  isPark: boolean;
+  extraFlag: number;
+}
+
 /**
- * Renders 100,000+ dense multi-color park-city trees & shrubs in just 7 WebGL2 InstancedMesh draw calls:
- * - 0: Emerald Camphor/Plane Broadleaf
- * - 1: Deep Pine/Jade Dawn Redwood Conifer
- * - 2: Pure Sunlit Golden Chengdu Ginkgo (un-tinted by green grass texture!)
- * - 3: Multi-tone Hedges & Flowering Shrubs
- * - 4: Crimson & Flame-Amber Autumn Red Maple
- * - 5: Dreamy Sakura Blush, Crepe-Myrtle Rose & Ivory Magnolia Blossom Trees
+ * Renders spatially zoned, orderly park-city vegetation in 7 WebGL2 InstancedMesh draw calls:
+ * - Waterfront Park zone (wetlandRing + 10 lake islands + tributary islets + 5 adjacent park turfs):
+ *   Rich emerald camphor & Dawn Redwood base interwoven with spatially clustered Chengdu autumn groves
+ *   (warm-gold ginkgo, amber-russet red maple / autumn redwood, and subtle soft-blush blossom pockets).
+ * - Non-park urban streets & 102 residential/tech compounds:
+ *   Orderly rounded broadleaf street/courtyard canopies (+ calm evergreen cypress pockets),
+ *   lightly thinned for architectural breathing room, with smooth district-scale green saturation & value gradients
+ *   plus sparse, restrained Chengdu golden Ginkgo pockets (~5-8%) for warm seasonal rhythm.
  */
 export function createDenseVegetation(
-  items: [number, number, number, number][],
+  bundle: XinglongGeoBundle,
   texLib: ArchitecturalTextureLibrary | null,
 ): DenseVegetationSystem {
   const group = new THREE.Group();
   group.name = 'dense_park_city_vegetation';
   const disposables: (THREE.BufferGeometry | THREE.Material)[] = [];
 
-  const buckets: [number, number, number][][] = [[], [], [], [], [], []];
-  const trunkItems: [number, number, number][] = [];
+  const isParkZone = createParkZoneTester(bundle);
 
-  for (const [x, z, scale, kind] of items) {
-    const k = kind >= 0 && kind <= 5 ? kind : 0;
-    buckets[k].push([x, z, scale]);
-    if (k !== 3) trunkItems.push([x, z, scale]);
+  const buckets: PlantInstance[][] = [[], [], [], [], [], []];
+  const trunkItems: [number, number, number][] = [];
+  const outsidePlants: [number, number, number, boolean][] = [];
+
+  // Gentle spatial thinning grid for non-park urban plants to eliminate cluttered canopy pile-ups
+  const urbanTreeGrid = new Set<string>();
+  const urbanShrubGrid = new Set<string>();
+  const URBAN_TREE_CELL = 8.2;
+  const URBAN_SHRUB_CELL = 5.6;
+
+  for (const [x, z, scale, rawKind] of bundle.vegetation ?? []) {
+    // Keep relocated Unicorn Island Pavilion 3 (1416.2, 212.1) footprint strictly clear of trees
+    if (Math.hypot(x - 1416.2, z - 212.1) < 51.0) continue;
+
+    const isPark = isParkZone(x, z);
+
+    if (isPark) {
+      if (rawKind === 3) {
+        buckets[3].push({ x, z, scale, isPark: true, extraFlag: 0 });
+        continue;
+      }
+
+      // Smooth spatial grove fields (~110..160m patches) so park autumn colors form natural groves!
+      const goldGrove = wFbm(x * 0.0065 + 3.2, z * 0.0065 - 5.1);
+      const redGrove = wFbm(x * 0.0072 - 8.4, z * 0.0072 + 4.7);
+      const blushGrove = wFbm(x * 0.0085 + 14.1, z * 0.0085 + 9.3);
+
+      let outKind = 0;
+      let extraFlag = 0;
+      if (rawKind === 1) {
+        outKind = 1;
+        // Authentic Chengdu waterfront autumn rust-amber Dawn Redwood groves in red pockets
+        extraFlag = redGrove > 0.67 ? 1 : 0;
+      } else if (goldGrove > 0.60) {
+        outKind = 2; // Golden Ginkgo grove
+      } else if (redGrove > 0.63) {
+        outKind = 4; // Amber-crimson Red Maple grove
+      } else if (blushGrove > 0.69) {
+        outKind = 5; // Delicate soft-blush Blossom accent grove
+      } else {
+        outKind = 0; // Rich layered emerald Camphor / lakeside forest base
+      }
+
+      buckets[outKind].push({ x, z, scale, isPark: true, extraFlag });
+      trunkItems.push([x, z, scale]);
+    } else {
+      const isShrub = rawKind === 3;
+      const cell = isShrub ? URBAN_SHRUB_CELL : URBAN_TREE_CELL;
+      const grid = isShrub ? urbanShrubGrid : urbanTreeGrid;
+      const key = `${Math.round(x / cell)},${Math.round(z / cell)}`;
+      if (grid.has(key)) continue;
+      grid.add(key);
+
+      // Tighten scale variation outside the park so street rows & courtyards look orderly and manicured
+      const tNorm = Math.min(1, Math.max(0, (scale - 0.75) / 0.85));
+      const cleanScale = isShrub ? 0.82 + tNorm * 0.28 : 0.86 + tNorm * 0.30;
+      outsidePlants.push([x, z, cleanScale, isShrub]);
+
+      if (isShrub) {
+        buckets[3].push({ x, z, scale: cleanScale, isPark: false, extraFlag: 0 });
+      } else {
+        // Predominantly green outside the waterfront park, with sparse tasteful Chengdu golden Ginkgo pockets (~5-8%)
+        const keepConifer =
+          rawKind === 1 && wFbm(x * 0.009 + 21.0, z * 0.009 - 13.0) > 0.56;
+        const urbanGold = wFbm(x * 0.0085 - 19.5, z * 0.0085 + 12.8);
+        let outKind = 0;
+        if (keepConifer) {
+          outKind = 1;
+        } else if (urbanGold > 0.68) {
+          outKind = 2;
+        }
+        buckets[outKind].push({ x, z, scale: cleanScale, isPark: false, extraFlag: 0 });
+        trunkItems.push([x, z, cleanScale]);
+      }
+    }
   }
 
   const barkMat = new THREE.MeshStandardMaterial({
@@ -251,15 +438,15 @@ export function createDenseVegetation(
     map: texLib?.woodTeak.map ?? null,
   });
 
-  // Evergreen broadleaf & conifers use botanical turf diffuse + normalMap for rich mossy architectural depth
+  // Clean AO vertexColors + tangent normalMap (without yellow-green diffuse map tinting)
+  // ensures exact, pure multi-saturation green calibration across districts & parks!
   const broadleafMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(0xffffff),
     vertexColors: true,
     roughness: 0.88,
     metalness: 0.0,
-    map: texLib?.turfGarden.map ?? null,
     normalMap: texLib?.turfGarden.normalMap ?? null,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.58, 0.58),
   });
 
   const coniferMat = new THREE.MeshStandardMaterial({
@@ -267,13 +454,10 @@ export function createDenseVegetation(
     vertexColors: true,
     roughness: 0.86,
     metalness: 0.0,
-    map: texLib?.turfGarden.map ?? null,
     normalMap: texLib?.turfGarden.normalMap ?? null,
-    normalScale: new THREE.Vector2(0.5, 0.5),
+    normalScale: new THREE.Vector2(0.52, 0.52),
   });
 
-  // Sunlit chartreuse, autumn bronze-olive & airy willow canopies keep normalMap + AO vertexColors
-  // for crisp, cohesive Field Operations landscape masterplan color separation
   const ginkgoMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(0xffffff),
     vertexColors: true,
@@ -298,7 +482,7 @@ export function createDenseVegetation(
     roughness: 0.84,
     metalness: 0.0,
     normalMap: texLib?.turfGarden.normalMap ?? null,
-    normalScale: new THREE.Vector2(0.5, 0.5),
+    normalScale: new THREE.Vector2(0.50, 0.50),
   });
 
   const shrubMat = new THREE.MeshStandardMaterial({
@@ -335,17 +519,19 @@ export function createDenseVegetation(
     group.add(inst);
   }
 
+  let shrubsInst: THREE.InstancedMesh | null = null;
+
   const buildLayer = (
     name: string,
-    data: [number, number, number][],
+    data: PlantInstance[],
     geo: THREE.BufferGeometry,
     mat: THREE.MeshStandardMaterial,
     castShadow: boolean,
-    colorFn: (idx: number, out: THREE.Color) => void,
-  ) => {
+    colorFn: (item: PlantInstance, idx: number, out: THREE.Color) => void,
+  ): THREE.InstancedMesh | null => {
     if (data.length === 0) {
       geo.dispose();
-      return;
+      return null;
     }
     disposables.push(geo);
     const inst = new THREE.InstancedMesh(geo, mat, data.length);
@@ -354,83 +540,113 @@ export function createDenseVegetation(
     inst.castShadow = castShadow;
     inst.receiveShadow = true;
 
-    data.forEach(([x, z, sc], i) => {
+    data.forEach((item, i) => {
       const yaw = (i * 2.39996) % 6.28318;
-      const yStretch = 0.88 + ((i * 37) % 10) * 0.028;
-      dummy.position.set(x, 0, z);
+      // Tighter height uniformity outside the park for clean avenues & courtyards
+      const yStretch = item.isPark
+        ? 0.90 + ((i * 37) % 10) * 0.022
+        : 0.93 + ((i * 29) % 8) * 0.018;
+      dummy.position.set(item.x, 0, item.z);
       dummy.rotation.set(0, yaw, 0);
-      dummy.scale.set(sc, sc * yStretch, sc);
+      dummy.scale.set(item.scale, item.scale * yStretch, item.scale);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
 
-      colorFn(i, color);
+      colorFn(item, i, color);
       inst.setColorAt(i, color);
     });
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     group.add(inst);
+    return inst;
   };
 
-  // 0. Broadleaf street & park trees (deep architectural forest olive, moss & botanical sage)
-  buildLayer('veg_broadleaf', buckets[0], createBroadleafCrownGeo(), broadleafMat, true, (i, out) => {
-    const h = 0.23 + ((i * 17) % 12) * 0.015; // warm deep olive <-> cool botanical spruce-sage
-    const s = 0.24 + ((i * 23) % 7) * 0.024;
-    const l = 0.40 + ((i * 13) % 9) * 0.026; // rich dark-to-mid woodland canopy over sunlit lawns
-    out.setHSL(h, s, l, THREE.SRGBColorSpace);
-  });
+  // 0. Broadleaf street, courtyard & park trees — coherent spatial multi-saturation greens!
+  buildLayer('veg_broadleaf', buckets[0], createBroadleafCrownGeo(), broadleafMat, true, (it, _i, out) => {
+    const huePatch = wFbm(it.x * 0.0046 + 17.3, it.z * 0.0046 + 6.1);
+    const satPatch = wFbm(it.x * 0.0038 - 11.2, it.z * 0.0038 + 24.5);
+    const valPatch = wFbm(it.x * 0.0062 + 5.7, it.z * 0.0062 - 19.4);
+    const jH = microHash(it.x, it.z, 1);
+    const jS = microHash(it.x, it.z, 2);
+    const jL = microHash(it.x, it.z, 3);
 
-  // 1. Lakeside Dawn Redwood & Cypress Conifers (deep coastal blue-spruce & evergreen pine-teal)
-  buildLayer('veg_conifer', buckets[1], createConiferCrownGeo(), coniferMat, true, (i, out) => {
-    const bronzeAccent = i % 8 === 0;
-    const h = bronzeAccent ? 0.16 + ((i * 7) % 4) * 0.010 : 0.42 + ((i * 19) % 8) * 0.010;
-    const s = bronzeAccent ? 0.36 : 0.42 + ((i * 11) % 6) * 0.022;
-    const l = bronzeAccent ? 0.42 : 0.30 + ((i * 29) % 7) * 0.020;
-    out.setHSL(h, s, l, THREE.SRGBColorSpace);
-  });
-
-  // 2. Refined Sunlit Olive-Gold / Warm Chartreuse Ginkgo (大师规划暖橄榄金/秋苔绿，克制不发白)
-  buildLayer('veg_ginkgo', buckets[2], createGinkgoCrownGeo(), ginkgoMat, true, (i, out) => {
-    const h = 0.162 + ((i * 7) % 7) * 0.006;
-    const s = 0.38 + ((i * 13) % 5) * 0.026;
-    const l = 0.38 + ((i * 17) % 5) * 0.020;
-    out.setHSL(h, s, l, THREE.SRGBColorSpace);
-  });
-
-  // 3. Dense Botanical Groundcover Shrubs & Riparian Hedges (deep moss-sage & spruce understory)
-  buildLayer('veg_shrubs', buckets[3], createShrubClusterGeo(), shrubMat, false, (i, out) => {
-    if (i % 15 === 0) {
-      out.setHSL(0.155 + ((i * 5) % 4) * 0.008, 0.36, 0.40, THREE.SRGBColorSpace); // warm dry-meadow olive-ochre
-    } else if (i % 19 === 0) {
-      out.setHSL(0.35 + ((i * 7) % 4) * 0.012, 0.26, 0.36, THREE.SRGBColorSpace); // coastal sage-teal shrub
+    if (it.isPark) {
+      // Rich layered lakeside emerald-to-olive woodland greens
+      const h = 0.255 + huePatch * 0.115 + jH * 0.024;
+      const s = 0.28 + satPatch * 0.24 + jS * 0.04;
+      const l = 0.29 + valPatch * 0.15 + jL * 0.035;
+      out.setHSL(h, Math.max(0.16, Math.min(0.60, s)), Math.max(0.22, Math.min(0.48, l)), THREE.SRGBColorSpace);
     } else {
-      const h = 0.28 + ((i * 31) % 11) * 0.014;
-      const s = 0.32 + ((i * 17) % 6) * 0.024;
-      const l = 0.23 + ((i * 19) % 8) * 0.020;
-      out.setHSL(h, s, l, THREE.SRGBColorSpace);
+      // Strictly GREEN outside the park with smooth district-scale saturation & value shifts
+      const h = 0.250 + huePatch * 0.110 + jH * 0.022; // warm camphor-olive <-> crisp emerald-cypress
+      const s = 0.20 + satPatch * 0.30 + jS * 0.04; // muted architectural sage <-> vibrant park-city green
+      const l = 0.29 + valPatch * 0.15 + jL * 0.032;
+      out.setHSL(h, Math.max(0.15, Math.min(0.56, s)), Math.max(0.24, Math.min(0.47, l)), THREE.SRGBColorSpace);
     }
   });
 
-  // 4. Architectural Olive-Bronze & Muted Autumn Ochre-Moss Canopy (深橄榄古铜与林间暖苔色)
-  buildLayer('veg_maple_red', buckets[4], createRedMapleCrownGeo(), mapleMat, true, (i, out) => {
-    const variant = i % 3;
-    const h =
-      variant === 0
-        ? 0.145 + ((i * 5) % 5) * 0.006
-        : variant === 1
-          ? 0.180 + ((i * 7) % 5) * 0.007
-          : 0.120 + ((i * 3) % 4) * 0.006;
-    const s = 0.30 + ((i * 11) % 5) * 0.024;
-    const l = 0.31 + ((i * 13) % 5) * 0.020;
-    out.setHSL(h, s, l, THREE.SRGBColorSpace);
+  // 1. Conifers (Deep pine/cypress outside; coastal spruce + rust-amber autumn Dawn Redwoods inside park)
+  buildLayer('veg_conifer', buckets[1], createConiferCrownGeo(), coniferMat, true, (it, _i, out) => {
+    const p = wFbm(it.x * 0.006 + 4.1, it.z * 0.006 - 9.2);
+    const j = microHash(it.x, it.z, 4);
+    if (it.isPark && it.extraFlag === 1) {
+      // Waterfront autumn rust-amber Dawn Redwood grove (兴隆湖红水杉)
+      out.setHSL(0.068 + p * 0.028 + j * 0.012, 0.48 + p * 0.12, 0.33 + p * 0.09 + j * 0.03, THREE.SRGBColorSpace);
+    } else if (it.isPark) {
+      out.setHSL(0.39 + p * 0.065 + j * 0.015, 0.32 + p * 0.16, 0.24 + p * 0.09 + j * 0.025, THREE.SRGBColorSpace);
+    } else {
+      // Calm deep evergreen urban cypress (never bronze!)
+      out.setHSL(0.37 + p * 0.065 + j * 0.015, 0.24 + p * 0.20, 0.24 + p * 0.09 + j * 0.025, THREE.SRGBColorSpace);
+    }
   });
 
-  // 5. Sunlit Botanical Chartreuse-Olive & Fresh Sage Canopy (通透橄榄嫩绿与林间浅绿，绝不发白抢戏)
-  buildLayer('veg_blossom_pink', buckets[5], createBlossomCrownGeo(), blossomMat, true, (i, out) => {
-    const isWarmOlive = i % 5 === 0;
-    const h = isWarmOlive ? 0.195 + ((i * 5) % 4) * 0.008 : 0.245 + ((i * 7) % 7) * 0.010;
-    const s = isWarmOlive ? 0.34 : 0.30 + ((i * 13) % 5) * 0.024;
-    const l = isWarmOlive ? 0.44 : 0.37 + ((i * 11) % 5) * 0.022;
-    out.setHSL(h, s, l, THREE.SRGBColorSpace);
+  // 2. Waterfront Park Luminous Golden Ginkgo Groves + Sparse Warm Urban Ginkgo Accents
+  buildLayer('veg_ginkgo', buckets[2], createGinkgoCrownGeo(), ginkgoMat, true, (it, _i, out) => {
+    const p = wFbm(it.x * 0.008 + 7.5, it.z * 0.008 + 2.3);
+    const j = microHash(it.x, it.z, 5);
+    if (it.isPark) {
+      const h = 0.110 + p * 0.024 + j * 0.012; // rich warm autumn gold
+      const s = 0.56 + p * 0.16 + j * 0.04;
+      const l = 0.43 + p * 0.10 + j * 0.03;
+      out.setHSL(h, Math.min(0.76, s), Math.min(0.56, l), THREE.SRGBColorSpace);
+    } else {
+      // Slightly calmer warm autumn gold so sparse urban accents blend gracefully into green streets
+      const h = 0.118 + p * 0.024 + j * 0.010;
+      const s = 0.48 + p * 0.14 + j * 0.03;
+      const l = 0.43 + p * 0.09 + j * 0.025;
+      out.setHSL(h, Math.min(0.65, s), Math.min(0.54, l), THREE.SRGBColorSpace);
+    }
+  });
+
+  // 3. Harmonious Green Understory Shrubs & Manicured Hedges (strictly green, spatially graded)
+  shrubsInst = buildLayer('veg_shrubs', buckets[3], createShrubClusterGeo(), shrubMat, false, (it, _i, out) => {
+    const p = wFbm(it.x * 0.0055 - 6.2, it.z * 0.0055 + 14.8);
+    const sPatch = wFbm(it.x * 0.0042 + 19.1, it.z * 0.0042 - 8.7);
+    const j = microHash(it.x, it.z, 6);
+    const h = 0.270 + p * 0.090 + j * 0.020;
+    const s = (it.isPark ? 0.28 : 0.22) + sPatch * 0.22 + j * 0.035;
+    const l = 0.21 + p * 0.11 + j * 0.025;
+    out.setHSL(h, Math.max(0.16, Math.min(0.50, s)), Math.max(0.18, Math.min(0.35, l)), THREE.SRGBColorSpace);
+  });
+
+  // 4. Waterfront Park ONLY: Cohesive Autumn Russet-Crimson Red Maple Groves (成片红枫/彩叶)
+  buildLayer('veg_maple_red', buckets[4], createRedMapleCrownGeo(), mapleMat, true, (it, _i, out) => {
+    const p = wFbm(it.x * 0.0085 - 3.9, it.z * 0.0085 + 11.4);
+    const j = microHash(it.x, it.z, 7);
+    const h = 0.026 + p * 0.042 + j * 0.014; // restrained terracotta-crimson <-> burnt amber
+    const s = 0.48 + p * 0.16 + j * 0.04;
+    const l = 0.32 + p * 0.10 + j * 0.03;
+    out.setHSL(h, Math.min(0.68, s), Math.min(0.45, l), THREE.SRGBColorSpace);
+  });
+
+  // 5. Waterfront Park ONLY: Delicate Soft-Blush Cherry / Begonia Accent Groves (滨湖淡粉花树)
+  buildLayer('veg_blossom_pink', buckets[5], createBlossomCrownGeo(), blossomMat, true, (it, _i, out) => {
+    const p = wFbm(it.x * 0.009 + 12.6, it.z * 0.009 - 5.8);
+    const j = microHash(it.x, it.z, 8);
+    const h = 0.935 + p * 0.040 + j * 0.012; // poetic soft rose-blush, never harsh neon pink
+    const s = 0.26 + p * 0.12 + j * 0.03;
+    const l = 0.63 + p * 0.09 + j * 0.025;
+    out.setHSL(h, Math.min(0.42, s), Math.min(0.75, l), THREE.SRGBColorSpace);
   });
 
   const dayTint = new THREE.Color(0xffffff);
@@ -441,6 +657,10 @@ export function createDenseVegetation(
 
   return {
     group,
+    outsidePlants,
+    setShrubsVisible(visible: boolean) {
+      if (shrubsInst) shrubsInst.visible = visible;
+    },
     updateSolar(solar: SolarState) {
       const goldenFactor = Math.max(0, 1 - Math.abs(solar.altitudeDeg - 10) / 16) * (1 - solar.nightGlow);
       const target =

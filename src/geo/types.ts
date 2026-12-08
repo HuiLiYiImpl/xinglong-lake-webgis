@@ -1,5 +1,19 @@
 export type BasemapMode = 'positron' | 'satellite' | 'dark';
 
+export interface AtmosphereSettings {
+  enabled: boolean;
+  fogIntensity: number; // 0.0 .. 1.5 (default 1.0)
+  dofIntensity: number; // 0.0 .. 1.5 (default 1.0)
+  tyndallIntensity: number; // 0.0 .. 1.5 (default 1.0)
+}
+
+export const DEFAULT_ATMOSPHERE_SETTINGS: AtmosphereSettings = {
+  enabled: true,
+  fogIntensity: 1.0,
+  dofIntensity: 1.0,
+  tyndallIntensity: 1.0,
+};
+
 export type CompoundStyleId =
   | 'res_slab'
   | 'res_point'

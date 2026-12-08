@@ -4,11 +4,13 @@ import type {
   BasemapMode,
   CompoundStyleId,
   ContextBuildingData,
+  OsmBuildingData,
   SolarState,
   XinglongGeoBundle,
 } from '../geo/types';
 import { applyMetricBoxUVs, type ArchitecturalTextureLibrary } from './textures';
 import { createLandShoreDistanceMap, createMasterplanTurfMaterial } from './turfMaterial';
+import { createUrbanGreenbeltTurf } from './urbanGreenbeltTurf';
 import { createDenseVegetation } from './vegetation';
 import { createUrbanRoadscape } from './urbanRoads';
 import { WATER_LEVEL_Y } from './water';
@@ -20,6 +22,8 @@ export interface ContextWorldSystem {
   updateAnimation: (timeSec: number) => void;
   setRaytraceMode: (enabled: boolean) => void;
   setVegetationVisible: (visible: boolean) => void;
+  setReflectionPassMode: (inReflection: boolean) => void;
+  setDepthPassMode: (inDepth: boolean) => void;
   dispose: () => void;
 }
 
@@ -59,20 +63,26 @@ interface MeshAccumulator {
   pos: number[];
   norm: number[];
   uv: number[];
+  col: number[];
 }
 
 function makeAcc(): MeshAccumulator {
-  return { pos: [], norm: [], uv: [] };
+  return { pos: [], norm: [], uv: [], col: [] };
 }
 
-function accToGeo(acc: MeshAccumulator): THREE.BufferGeometry | null {
+function accToGeo(acc: MeshAccumulator, includeColors = false): THREE.BufferGeometry | null {
   if (acc.pos.length === 0) return null;
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(acc.pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(acc.norm, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uv, 2));
+  if (includeColors && acc.col.length === acc.pos.length) {
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(acc.col, 3));
+  }
   return geo;
 }
+
+const WHITE_RGB: [number, number, number] = [1, 1, 1];
 
 function pushQuad(
   acc: MeshAccumulator,
@@ -83,19 +93,71 @@ function pushQuad(
   n: [number, number, number],
   uLen: number,
   vLen: number,
+  u0 = 0,
+  v0 = 0,
+  cBot: [number, number, number] = WHITE_RGB,
+  cTop: [number, number, number] = cBot,
 ): void {
   acc.pos.push(...a, ...b, ...c, ...a, ...c, ...d);
   for (let k = 0; k < 6; k++) acc.norm.push(...n);
-  acc.uv.push(0, 0, uLen, 0, uLen, vLen, 0, 0, uLen, vLen, 0, vLen);
+  const u1 = u0 + uLen;
+  const v1 = v0 + vLen;
+  acc.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+  acc.col.push(...cBot, ...cBot, ...cTop, ...cBot, ...cTop, ...cTop);
+}
+
+function pushTri(
+  acc: MeshAccumulator,
+  a: [number, number, number],
+  b: [number, number, number],
+  c: [number, number, number],
+  n: [number, number, number],
+  ua: [number, number],
+  ub: [number, number],
+  uc: [number, number],
+  col: [number, number, number] = WHITE_RGB,
+): void {
+  acc.pos.push(...a, ...b, ...c);
+  acc.norm.push(...n, ...n, ...n);
+  acc.uv.push(...ua, ...ub, ...uc);
+  acc.col.push(...col, ...col, ...col);
+}
+
+function buildingSeed(x: number, z: number): number {
+  const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+function buildingTint(x: number, z: number): [number, number, number] {
+  const s1 = buildingSeed(x, z);
+  const s2 = buildingSeed(x * 1.7 + 31.3, z * 1.3 - 17.9);
+  // Subtle ±4% luminance + ±1.5% warm/cool architectural stone/paint variation per building
+  const lum = 0.955 + s1 * 0.08;
+  const warm = (s2 - 0.5) * 0.03;
+  return [
+    Math.min(1.05, lum + warm),
+    Math.min(1.05, lum + warm * 0.3),
+    Math.min(1.05, lum - warm * 0.8),
+  ];
+}
+
+function buildingUOff(x: number, z: number): number {
+  return Math.floor(buildingSeed(x + 19.1, z - 43.7) * 16) * 3.25;
+}
+
+function wallColorAtY(tint: [number, number, number], y: number): [number, number, number] {
+  // Subtle ground-contact ambient occlusion ramping smoothly from 0.88 at y=0 to 1.00 at y>=10m
+  const ao = 0.88 + 0.12 * Math.min(1, Math.max(0, y / 10));
+  return [tint[0] * ao, tint[1] * ao, tint[2] * ao];
 }
 
 /**
- * Emits an oriented architectural prism into wallAcc (4 vertical walls) and roofAcc (top cap)
- * with exact 1:1 world-meter UVs so every compound building has crisp, unstretched floor proportions.
+ * Emits an oriented architectural prism into wallAcc (4 vertical walls) and roofAcc (optional top cap)
+ * with exact 1:1 world-meter UVs, per-building UV offset, and subtle ground-to-sky AO vertex colors.
  */
 function emitBox(
   wallAcc: MeshAccumulator,
-  roofAcc: MeshAccumulator,
+  roofAcc: MeshAccumulator | null,
   cx: number,
   cz: number,
   cos: number,
@@ -106,6 +168,8 @@ function emitBox(
   w: number,
   d: number,
   h: number,
+  tint: [number, number, number] = WHITE_RGB,
+  uOff = 0,
 ): void {
   const hw = w * 0.5;
   const hd = d * 0.5;
@@ -132,143 +196,604 @@ function emitBox(
   const t11 = tx(ox + hw, y1, oz - hd);
   const t01 = tx(ox - hw, y1, oz - hd);
 
-  pushQuad(wallAcc, p00, p10, t10, t00, tn(0, 0, 1), w, h);
-  pushQuad(wallAcc, p10, p11, t11, t10, tn(1, 0, 0), d, h);
-  pushQuad(wallAcc, p11, p01, t01, t11, tn(0, 0, -1), w, h);
-  pushQuad(wallAcc, p01, p00, t00, t01, tn(-1, 0, 0), d, h);
-  pushQuad(roofAcc, t00, t10, t11, t01, [0, 1, 0], w, d);
+  const cBot = wallColorAtY(tint, y0);
+  const cTop = wallColorAtY(tint, y1);
+
+  pushQuad(wallAcc, p00, p10, t10, t00, tn(0, 0, 1), w, h, uOff, 0, cBot, cTop);
+  pushQuad(wallAcc, p10, p11, t11, t10, tn(1, 0, 0), d, h, uOff + w, 0, cBot, cTop);
+  pushQuad(wallAcc, p11, p01, t01, t11, tn(0, 0, -1), w, h, uOff + w + d, 0, cBot, cTop);
+  pushQuad(wallAcc, p01, p00, t00, t01, tn(-1, 0, 0), d, h, uOff + 2 * w + d, 0, cBot, cTop);
+  if (roofAcc) {
+    pushQuad(roofAcc, t00, t10, t11, t01, [0, 1, 0], w, d, (cx + ox) * 0.1, (cz + oz) * 0.1, tint, tint);
+  }
+}
+
+function emitRoofQuad(
+  roofAcc: MeshAccumulator,
+  cx: number,
+  cz: number,
+  cos: number,
+  sin: number,
+  ox: number,
+  oz: number,
+  y: number,
+  w: number,
+  d: number,
+  tint: [number, number, number],
+): void {
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const tx = (lx: number, lz: number): [number, number, number] => [
+    cx + lx * cos + lz * sin,
+    y,
+    cz - lx * sin + lz * cos,
+  ];
+  pushQuad(
+    roofAcc,
+    tx(ox - hw, oz + hd),
+    tx(ox + hw, oz + hd),
+    tx(ox + hw, oz - hd),
+    tx(ox - hw, oz - hd),
+    [0, 1, 0],
+    w,
+    d,
+    cx * 0.08 + ox,
+    cz * 0.08 + oz,
+    tint,
+    tint,
+  );
 }
 
 /**
- * Generates genuinely distinct architectural silhouettes per compound style while maintaining
- * 100% uniform, crisp regularity inside every compound, merged into minimal draw calls:
- * - res_slab: broad slab + protruding horizontal balcony ledges + central elevator crown
- * - res_point: wider 2-storey podium skirt + slender point tower + recessed crown frame
- * - res_garden: mid-rise block + top-floor setback penthouse + green rooftop turf terrace
- * - tech_ribbon: sleek corporate block + cantilevered white sunshade cornices + skylight monitor
- * - tech_stepped: 2-tier stepped corporate villa (wide base + green sky-terrace + setback tower)
- * - research_courtyard: twin parallel lab wings + recessed glazed central connecting bridge + MEP louvers
- * - civic_terracotta: winged campus/hospital hall + overhanging dark-slate eaves + stepped central ridge
+ * Emits a crisp architectural perimeter parapet wall (女儿墙) enclosing a slightly recessed roof slab
+ * so aerial & oblique views show realistic architectural depth instead of flat boxes.
  */
-function buildCompoundBuildingMeshes(buildings: ContextBuildingData[]) {
-  const wallAccs: Record<CompoundStyleId, MeshAccumulator> = {
-    res_slab: makeAcc(),
-    res_point: makeAcc(),
-    res_garden: makeAcc(),
-    tech_ribbon: makeAcc(),
-    tech_stepped: makeAcc(),
-    research_courtyard: makeAcc(),
-    civic_terracotta: makeAcc(),
+function emitParapetRoof(
+  roofAcc: MeshAccumulator,
+  trimAcc: MeshAccumulator,
+  cx: number,
+  cz: number,
+  cos: number,
+  sin: number,
+  ox: number,
+  oz: number,
+  yTop: number,
+  w: number,
+  d: number,
+  tint: [number, number, number],
+  ph = 1.0,
+  ptRaw = 0.58,
+): void {
+  const pt = Math.min(ptRaw, Math.min(w, d) * 0.09);
+  const rec = 0.14;
+  const innerW = Math.max(0.5, w - pt * 2);
+  const innerD = Math.max(0.5, d - pt * 2);
+  const deckY = yTop - rec;
+
+  // Recessed main roof surface
+  emitRoofQuad(roofAcc, cx, cz, cos, sin, ox, oz, deckY, innerW, innerD, tint);
+
+  // 4 non-overlapping parapet coping walls (front, back, left, right)
+  const rimH = ph + rec;
+  emitBox(trimAcc, trimAcc, cx, cz, cos, sin, ox, oz + d * 0.5 - pt * 0.5, deckY, w, pt, rimH, tint);
+  emitBox(trimAcc, trimAcc, cx, cz, cos, sin, ox, oz - d * 0.5 + pt * 0.5, deckY, w, pt, rimH, tint);
+  emitBox(trimAcc, trimAcc, cx, cz, cos, sin, ox - w * 0.5 + pt * 0.5, oz, deckY, pt, innerD, rimH, tint);
+  emitBox(trimAcc, trimAcc, cx, cz, cos, sin, ox + w * 0.5 - pt * 0.5, oz, deckY, pt, innerD, rimH, tint);
+}
+
+/**
+ * Emits light architectural elevator/stair bulkhead + compact brushed-silver HVAC louver units on flat roofs.
+ */
+function emitRooftopEquip(
+  trimAcc: MeshAccumulator,
+  equipAcc: MeshAccumulator,
+  roofMetalAcc: MeshAccumulator,
+  cx: number,
+  cz: number,
+  cos: number,
+  sin: number,
+  ox: number,
+  oz: number,
+  yBase: number,
+  bw: number,
+  bd: number,
+  seed: number,
+  tint: [number, number, number],
+): void {
+  if (bw < 10 || bd < 9) return;
+  const coreW = Math.min(11.0, Math.max(4.4, bw * 0.28));
+  const coreD = Math.min(8.0, Math.max(4.0, bd * 0.34));
+  const coreH = 2.4 + (seed % 0.4) * 2.2;
+  const coreOffX = (seed - 0.5) * Math.max(0, bw - coreW - 6.0) * 0.35;
+  emitBox(trimAcc, roofMetalAcc, cx, cz, cos, sin, ox + coreOffX, oz, yBase, coreW, coreD, coreH, tint);
+
+  // 1–2 compact brushed-aluminum HVAC / chiller units beside core
+  if (bw >= 16 && bd >= 11) {
+    const unitW = Math.min(4.2, bw * 0.14);
+    const unitD = Math.min(2.6, bd * 0.18);
+    const side = seed > 0.5 ? 1 : -1;
+    const ux = ox + coreOffX + side * (coreW * 0.5 + unitW * 0.5 + 1.6);
+    if (Math.abs(ux - ox) + unitW * 0.5 < bw * 0.42) {
+      emitBox(equipAcc, equipAcc, cx, cz, cos, sin, ux, oz - bd * 0.14, yBase, unitW, unitD, 1.45, tint);
+      if (bd >= 15) {
+        emitBox(equipAcc, equipAcc, cx, cz, cos, sin, ux, oz + bd * 0.14, yBase, unitW, unitD, 1.35, tint);
+      }
+    }
+  }
+}
+
+interface BuildingAccumulators {
+  wallAccs: Record<CompoundStyleId, MeshAccumulator>;
+  podiumAcc: MeshAccumulator;
+  trimLightAcc: MeshAccumulator;
+  roofGravelAcc: MeshAccumulator;
+  roofWarmAcc: MeshAccumulator;
+  roofMetalAcc: MeshAccumulator;
+  roofTerraAcc: MeshAccumulator;
+  roofEquipAcc: MeshAccumulator;
+  skylightAcc: MeshAccumulator;
+  turfRoofAcc: MeshAccumulator;
+}
+
+function makeBuildingAccumulators(): BuildingAccumulators {
+  return {
+    wallAccs: {
+      res_slab: makeAcc(),
+      res_point: makeAcc(),
+      res_garden: makeAcc(),
+      tech_ribbon: makeAcc(),
+      tech_stepped: makeAcc(),
+      research_courtyard: makeAcc(),
+      civic_terracotta: makeAcc(),
+    },
+    podiumAcc: makeAcc(),
+    trimLightAcc: makeAcc(),
+    roofGravelAcc: makeAcc(),
+    roofWarmAcc: makeAcc(),
+    roofMetalAcc: makeAcc(),
+    roofTerraAcc: makeAcc(),
+    roofEquipAcc: makeAcc(),
+    skylightAcc: makeAcc(),
+    turfRoofAcc: makeAcc(),
   };
-  const roofLightAcc = makeAcc(); // Light stone/concrete roofs, balconies & white cornice brows
-  const roofDarkAcc = makeAcc(); // Dark slate eaves, penthouses & architectural crown caps
-  const turfRoofAcc = makeAcc(); // Green rooftop garden terraces on garden & stepped compounds
+}
+
+function pickStyleRoofAcc(accs: BuildingAccumulators, style: CompoundStyleId): MeshAccumulator {
+  switch (style) {
+    case 'res_slab':
+    case 'res_point':
+      return accs.roofGravelAcc;
+    case 'res_garden':
+    case 'research_courtyard':
+      return accs.roofWarmAcc;
+    case 'tech_ribbon':
+    case 'tech_stepped':
+      return accs.roofMetalAcc;
+    case 'civic_terracotta':
+      return accs.roofTerraAcc;
+  }
+}
+
+/**
+ * Emits all 1,846+ procedural compound & ancillary buildings into merged material accumulators
+ * with realistic non-black multi-type roofs, parapet rims, ground podiums, rooftop equipment,
+ * per-building UV offsets, and subtle per-building tonal variation.
+ */
+function emitCompoundBuildingsIntoAccumulators(
+  buildings: ContextBuildingData[],
+  accs: BuildingAccumulators,
+): void {
+  const {
+    wallAccs,
+    podiumAcc,
+    trimLightAcc,
+    roofGravelAcc,
+    roofWarmAcc,
+    roofMetalAcc,
+    roofTerraAcc,
+    roofEquipAcc,
+    skylightAcc,
+    turfRoofAcc,
+  } = accs;
 
   for (const cb of buildings) {
     const cos = Math.cos(cb.rotY);
     const sin = Math.sin(cb.rotY);
     const wAcc = wallAccs[cb.style] ?? wallAccs.res_slab;
     const { x, z, w, d, h, style, role } = cb;
+    const tint = buildingTint(x, z);
+    const uOff = buildingUOff(x, z);
+    const seed = buildingSeed(x * 0.73, z * 0.91);
 
-    // Low-rise compound ancillary gatehouse / clubhouse pavilion matching the compound's own style
+    // Low-rise compound ancillary gatehouse / clubhouse pavilion
     if (role === 'ancillary') {
-      emitBox(wAcc, roofLightAcc, x, z, cos, sin, 0, 0, 0, w, d, h);
-      // Crisp overhanging architectural canopy eave
-      emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, 0, 0, h - 0.55, w + 2.4, d + 2.4, 0.7);
+      emitBox(wAcc, null, x, z, cos, sin, 0, 0, 0, w, d, h, tint, uOff);
+      emitBox(trimLightAcc, roofWarmAcc, x, z, cos, sin, 0, 0, h - 0.55, w + 2.2, d + 2.2, 0.72, tint);
       continue;
     }
 
     switch (style) {
       case 'res_slab': {
-        // Broad porcelain residential slab
-        emitBox(wAcc, roofLightAcc, x, z, cos, sin, 0, 0, 0, w, d, h);
-        // Protruding continuous horizontal architectural balcony ledges every ~13m
-        for (let ly = 12; ly < h - 4; ly += 13) {
-          emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, 0, 0, ly, w + 1.2, d + 1.4, 0.55);
+        const podH = h >= 12 ? 4.0 : 0;
+        if (podH > 0) {
+          emitBox(podiumAcc, null, x, z, cos, sin, 0, 0, 0, w + 0.5, d + 0.5, podH, tint, uOff);
+          emitBox(trimLightAcc, trimLightAcc, x, z, cos, sin, 0, 0, podH - 0.25, w + 1.0, d + 1.0, 0.45, tint);
         }
-        // Central stepped elevator core penthouse crown
-        emitBox(roofLightAcc, roofDarkAcc, x, z, cos, sin, 0, 0, h, w * 0.42, d * 0.62, 3.4);
+        emitBox(wAcc, null, x, z, cos, sin, 0, 0, podH, w, d, Math.max(4, h - podH), tint, uOff);
+        for (let ly = 13; ly < h - 4; ly += 13) {
+          emitBox(trimLightAcc, trimLightAcc, x, z, cos, sin, 0, 0, ly, w + 1.1, d + 1.3, 0.50, tint);
+        }
+        emitParapetRoof(roofGravelAcc, trimLightAcc, x, z, cos, sin, 0, 0, h, w, d, tint, 1.05, 0.58);
+        emitRooftopEquip(trimLightAcc, roofEquipAcc, roofMetalAcc, x, z, cos, sin, 0, 0, h - 0.14, w, d, seed, tint);
         break;
       }
 
       case 'res_point': {
-        // Wider 2-storey chamfered champagne stone skirt podium
-        const podH = 7.2;
-        emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, 0, 0, 0, w + 5.0, d + 5.0, podH);
-        // Tall slender point tower rising from podium
-        emitBox(wAcc, roofDarkAcc, x, z, cos, sin, 0, 0, podH, w, d, Math.max(12, h - podH));
-        // Architectural crown frame rim + recessed rooftop equipment core
-        emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, 0, 0, h, w + 0.8, d + 0.8, 1.4);
-        emitBox(roofDarkAcc, roofDarkAcc, x, z, cos, sin, 0, 0, h + 1.4, w * 0.55, d * 0.55, 2.8);
+        const podH = Math.min(7.2, h * 0.32);
+        emitBox(podiumAcc, null, x, z, cos, sin, 0, 0, 0, w + 4.6, d + 4.6, podH, tint, uOff);
+        emitParapetRoof(roofWarmAcc, trimLightAcc, x, z, cos, sin, 0, 0, podH, w + 4.8, d + 4.8, tint, 0.65, 0.45);
+        emitBox(wAcc, null, x, z, cos, sin, 0, 0, podH, w, d, Math.max(10, h - podH), tint, uOff);
+        emitParapetRoof(roofGravelAcc, trimLightAcc, x, z, cos, sin, 0, 0, h, w + 0.4, d + 0.4, tint, 1.25, 0.62);
+        emitRooftopEquip(trimLightAcc, roofEquipAcc, roofMetalAcc, x, z, cos, sin, 0, 0, h - 0.14, w, d, seed, tint);
         break;
       }
 
       case 'res_garden': {
-        // Mid-rise garden apartment base (78% height) + green sky-terrace + setback top penthouse
-        const baseH = h * 0.78;
-        emitBox(wAcc, turfRoofAcc, x, z, cos, sin, 0, 0, 0, w, d, baseH);
-        // Warm horizontal stone belt-course cornice at setback terrace
-        emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, 0, 0, baseH - 0.5, w + 1.0, d + 1.0, 0.7);
-        // Setback top garden penthouse
-        emitBox(wAcc, roofLightAcc, x, z, cos, sin, 0, 0, baseH, w * 0.76, d * 0.72, h - baseH);
-        emitBox(roofDarkAcc, roofDarkAcc, x, z, cos, sin, 0, 0, h, w * 0.78, d * 0.74, 0.6);
+        const podH = h >= 12 ? 3.6 : 0;
+        const baseH = Math.max(podH + 4, h * 0.78);
+        if (podH > 0) {
+          emitBox(podiumAcc, null, x, z, cos, sin, 0, 0, 0, w + 0.4, d + 0.4, podH, tint, uOff);
+        }
+        emitBox(wAcc, turfRoofAcc, x, z, cos, sin, 0, 0, podH, w, d, baseH - podH, tint, uOff);
+        emitBox(trimLightAcc, trimLightAcc, x, z, cos, sin, 0, 0, baseH - 0.45, w + 1.0, d + 1.0, 0.65, tint);
+        const pw = w * 0.76;
+        const pd = d * 0.72;
+        emitBox(wAcc, null, x, z, cos, sin, 0, 0, baseH, pw, pd, Math.max(3.2, h - baseH), tint, uOff + 4);
+        emitParapetRoof(roofWarmAcc, trimLightAcc, x, z, cos, sin, 0, 0, h, pw + 0.4, pd + 0.4, tint, 0.85, 0.48);
+        if (pw >= 12 && pd >= 9) {
+          emitBox(trimLightAcc, roofMetalAcc, x, z, cos, sin, 0, 0, h - 0.14, pw * 0.30, pd * 0.34, 2.0, tint);
+        }
         break;
       }
 
       case 'tech_ribbon': {
-        // Sleek horizontal-ribbon corporate tech block
-        emitBox(wAcc, roofDarkAcc, x, z, cos, sin, 0, 0, 0, w, d, h);
-        // Cantilevered pearl-white horizontal sunshade brows every 10.5m
-        for (let ly = 10.5; ly < h - 2; ly += 10.5) {
-          emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, 0, 0, ly, w + 1.8, d + 1.8, 0.65);
+        const podH = h >= 12 ? 4.5 : 0;
+        if (podH > 0) {
+          emitBox(podiumAcc, null, x, z, cos, sin, 0, 0, 0, w + 0.6, d + 0.6, podH, tint, uOff);
+          emitBox(trimLightAcc, trimLightAcc, x, z, cos, sin, 0, 0, podH - 0.25, w + 1.4, d + 1.4, 0.5, tint);
         }
-        // Crisp white parapet crown + central rooftop skylight / MEP monitor
-        emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, 0, 0, h, w + 1.2, d + 1.2, 1.0);
-        emitBox(roofDarkAcc, roofDarkAcc, x, z, cos, sin, 0, 0, h + 1.0, w * 0.52, d * 0.44, 2.6);
+        emitBox(wAcc, null, x, z, cos, sin, 0, 0, podH, w, d, Math.max(4, h - podH), tint, uOff);
+        for (let ly = 11; ly < h - 2.5; ly += 10.5) {
+          emitBox(trimLightAcc, trimLightAcc, x, z, cos, sin, 0, 0, ly, w + 1.6, d + 1.6, 0.58, tint);
+        }
+        emitParapetRoof(roofMetalAcc, trimLightAcc, x, z, cos, sin, 0, 0, h, w + 0.6, d + 0.6, tint, 1.1, 0.62);
+        // Glazed rooftop skylight monitor + silver HVAC chiller units
+        const skW = Math.min(16, w * 0.44);
+        const skD = Math.min(7.5, d * 0.34);
+        emitBox(trimLightAcc, skylightAcc, x, z, cos, sin, -w * 0.08, 0, h - 0.14, skW, skD, 1.85, tint);
+        if (w >= 18) {
+          emitBox(roofEquipAcc, roofEquipAcc, x, z, cos, sin, w * 0.26, 0, h - 0.14, Math.min(5.2, w * 0.18), Math.min(4.6, d * 0.32), 1.7, tint);
+        }
         break;
       }
 
       case 'tech_stepped': {
-        // Iconic 2-tier stepped corporate headquarters villa
-        const tier1H = h * 0.44;
-        emitBox(wAcc, turfRoofAcc, x, z, cos, sin, 0, 0, 0, w, d, tier1H);
-        emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, 0, 0, tier1H - 0.5, w + 1.2, d + 1.2, 0.7);
-        // Offset setback upper corporate tower
+        const podH = h >= 14 ? 4.4 : 0;
+        const tier1H = Math.max(podH + 4, h * 0.44);
+        if (podH > 0) {
+          emitBox(podiumAcc, null, x, z, cos, sin, 0, 0, 0, w + 0.6, d + 0.6, podH, tint, uOff);
+        }
+        emitBox(wAcc, turfRoofAcc, x, z, cos, sin, 0, 0, podH, w, d, tier1H - podH, tint, uOff);
+        emitBox(trimLightAcc, trimLightAcc, x, z, cos, sin, 0, 0, tier1H - 0.45, w + 1.1, d + 1.1, 0.65, tint);
         const upW = w * 0.66;
         const upD = d * 0.72;
-        emitBox(wAcc, roofDarkAcc, x, z, cos, sin, -w * 0.12, 0, tier1H, upW, upD, h - tier1H);
-        emitBox(roofLightAcc, roofLightAcc, x, z, cos, sin, -w * 0.12, 0, h, upW + 0.8, upD + 0.8, 1.1);
-        emitBox(roofDarkAcc, roofDarkAcc, x, z, cos, sin, -w * 0.12, 0, h + 1.1, upW * 0.55, upD * 0.5, 2.4);
+        const oxUp = -w * 0.12;
+        emitBox(wAcc, null, x, z, cos, sin, oxUp, 0, tier1H, upW, upD, Math.max(6, h - tier1H), tint, uOff + 6);
+        emitParapetRoof(roofMetalAcc, trimLightAcc, x, z, cos, sin, oxUp, 0, h, upW + 0.4, upD + 0.4, tint, 1.05, 0.55);
+        emitBox(trimLightAcc, skylightAcc, x, z, cos, sin, oxUp, 0, h - 0.14, upW * 0.42, upD * 0.38, 1.75, tint);
+        if (upW >= 14) {
+          emitBox(roofEquipAcc, roofEquipAcc, x, z, cos, sin, oxUp + upW * 0.28, 0, h - 0.14, Math.min(3.6, upW * 0.18), Math.min(3.2, upD * 0.26), 1.45, tint);
+        }
         break;
       }
 
       case 'research_courtyard': {
-        // Authentic twin-wing bridged research institute (H-shape / courtyard lab)
         const wingD = d * 0.36;
         const offsetZ = d * 0.32;
-        emitBox(wAcc, roofLightAcc, x, z, cos, sin, 0, offsetZ, 0, w, wingD, h);
-        emitBox(wAcc, roofLightAcc, x, z, cos, sin, 0, -offsetZ, 0, w, wingD, h);
-        // Central connecting glazed atrium link between twin wings (slightly lower for architectural depth!)
-        emitBox(wAcc, roofDarkAcc, x, z, cos, sin, 0, 0, 0, w * 0.38, d * 0.34, h * 0.78);
-        // Rooftop laboratory louver penthouses on both wings
-        emitBox(roofDarkAcc, roofDarkAcc, x, z, cos, sin, 0, offsetZ, h, w * 0.44, wingD * 0.55, 2.2);
-        emitBox(roofDarkAcc, roofDarkAcc, x, z, cos, sin, 0, -offsetZ, h, w * 0.44, wingD * 0.55, 2.2);
+        const podH = h >= 12 ? 3.8 : 0;
+        for (const sz of [offsetZ, -offsetZ]) {
+          if (podH > 0) {
+            emitBox(podiumAcc, null, x, z, cos, sin, 0, sz, 0, w + 0.3, wingD + 0.3, podH, tint, uOff);
+          }
+          emitBox(wAcc, null, x, z, cos, sin, 0, sz, podH, w, wingD, Math.max(4, h - podH), tint, uOff);
+          emitParapetRoof(roofWarmAcc, trimLightAcc, x, z, cos, sin, 0, sz, h, w, wingD, tint, 0.9, 0.48);
+          emitBox(roofEquipAcc, roofEquipAcc, x, z, cos, sin, 0, sz, h - 0.14, w * 0.36, wingD * 0.42, 1.65, tint);
+        }
+        // Central connecting glazed atrium link
+        emitBox(wAcc, skylightAcc, x, z, cos, sin, 0, 0, 0, w * 0.38, d * 0.34, h * 0.78, tint, uOff + 3);
         break;
       }
 
       case 'civic_terracotta': {
-        // Modern Sichuan campus / hospital wing with overhanging dark-slate eaves & stepped ridge
-        emitBox(wAcc, roofLightAcc, x, z, cos, sin, 0, 0, 0, w, d, h);
-        // Overhanging dark-slate architectural eaves (signature Sichuan modern civic silhouette!)
-        emitBox(roofDarkAcc, roofDarkAcc, x, z, cos, sin, 0, 0, h - 0.3, w + 2.4, d + 2.4, 0.9);
-        // Stepped upper clerestory / pitched-effect ridge volume
-        emitBox(roofDarkAcc, roofDarkAcc, x, z, cos, sin, 0, 0, h + 0.6, w * 0.82, d * 0.56, 1.7);
+        const podH = h >= 12 ? 4.0 : 0;
+        if (podH > 0) {
+          emitBox(podiumAcc, null, x, z, cos, sin, 0, 0, 0, w + 0.5, d + 0.5, podH, tint, uOff);
+        }
+        emitBox(wAcc, null, x, z, cos, sin, 0, 0, podH, w, d, Math.max(4, h - podH), tint, uOff);
+        // Refined Sichuan overhanging warm terracotta-taupe architectural eaves + stepped clerestory ridge
+        emitBox(roofTerraAcc, roofTerraAcc, x, z, cos, sin, 0, 0, h - 0.3, w + 2.4, d + 2.4, 0.85, tint);
+        emitBox(trimLightAcc, null, x, z, cos, sin, 0, 0, h + 0.55, w * 0.80, d * 0.56, 0.85, tint);
+        emitBox(roofTerraAcc, roofTerraAcc, x, z, cos, sin, 0, 0, h + 1.4, w * 0.84, d * 0.60, 0.95, tint);
         break;
       }
     }
   }
+}
 
-  return { wallAccs, roofLightAcc, roofDarkAcc, turfRoofAcc };
+function pointInPolyXZ(x: number, z: number, ring: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    const intersect = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Emits all 60 real OSM building polygons directly into the shared PBR building accumulators:
+ * - True perimeter arc-length facade UVs (zero slanted-wall stretching!)
+ * - Ground-floor stone/glass podium band for tall buildings
+ * - Polygon-hugging architectural parapet wall rim + slightly recessed style-appropriate realistic roof
+ * - Compact rooftop mechanical housing when the building footprint is large enough
+ */
+function emitOsmBuildingsIntoAccumulators(
+  osmBuildings: OsmBuildingData[],
+  accs: BuildingAccumulators,
+): void {
+  for (const b of osmBuildings) {
+    const raw = b.pts;
+    if (!raw || raw.length < 3) continue;
+
+    // Strip closing duplicate vertex and tiny degenerate consecutive duplicates
+    const ring: [number, number][] = [];
+    for (const pt of raw) {
+      if (ring.length === 0 || Math.hypot(pt[0] - ring[ring.length - 1][0], pt[1] - ring[ring.length - 1][1]) > 0.15) {
+        ring.push([pt[0], pt[1]]);
+      }
+    }
+    if (ring.length >= 2 && Math.hypot(ring[0][0] - ring[ring.length - 1][0], ring[0][1] - ring[ring.length - 1][1]) < 0.15) {
+      ring.pop();
+    }
+    if (ring.length < 3) continue;
+
+    // Ensure CCW winding when viewed from +Y looking down onto XZ: signedArea = sum(x_i*z_{i+1} - x_{i+1}*z_i) < 0
+    let sArea2 = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const [ax, az] = ring[i];
+      const [bx, bz] = ring[(i + 1) % ring.length];
+      sArea2 += ax * bz - bx * az;
+    }
+    if (Math.abs(sArea2) < 1e-3) continue;
+    if (sArea2 > 0) ring.reverse();
+    const area = Math.abs(sArea2) * 0.5;
+
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    let sx = 0, sz = 0;
+    for (const [px, pz] of ring) {
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz;
+      if (pz > maxZ) maxZ = pz;
+      sx += px;
+      sz += pz;
+    }
+    const cx = sx / ring.length;
+    const cz = sz / ring.length;
+    const bboxW = maxX - minX;
+    const bboxD = maxZ - minZ;
+
+    const style = b.style;
+    const h = Math.max(4, b.h);
+    const wAcc = accs.wallAccs[style] ?? accs.wallAccs.tech_ribbon;
+    const roofAcc = pickStyleRoofAcc(accs, style);
+    const tint = buildingTint(cx, cz);
+    const uOff = buildingUOff(cx, cz);
+    const podH = h >= 12 ? 4.0 : 0;
+
+    // 1. Vertical perimeter facades with exact arc-length UVs + ground podium + AO
+    const n = ring.length;
+    const edgeOutN: [number, number][] = [];
+    let accumU = uOff;
+    for (let i = 0; i < n; i++) {
+      const [ax, az] = ring[i];
+      const [bx, bz] = ring[(i + 1) % n];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dz) || 1;
+      const outX = -dz / len;
+      const outZ = dx / len;
+      edgeOutN.push([outX, outZ]);
+
+      if (podH > 0) {
+        pushQuad(
+          accs.podiumAcc,
+          [ax, 0, az],
+          [bx, 0, bz],
+          [bx, podH, bz],
+          [ax, podH, az],
+          [outX, 0, outZ],
+          len,
+          podH,
+          accumU,
+          0,
+          wallColorAtY(tint, 0),
+          wallColorAtY(tint, podH),
+        );
+      }
+      pushQuad(
+        wAcc,
+        [ax, podH, az],
+        [bx, podH, bz],
+        [bx, h, bz],
+        [ax, h, az],
+        [outX, 0, outZ],
+        len,
+        h - podH,
+        accumU,
+        0,
+        wallColorAtY(tint, podH),
+        wallColorAtY(tint, h),
+      );
+      accumU += len;
+    }
+
+    // 2. Polygon-hugging parapet rim (女儿墙) using clamped inward miter bisectors
+    const pt = Math.min(0.55, Math.min(bboxW, bboxD) * 0.08);
+    const paraH = 0.95;
+    const deckY = h - 0.10;
+    const topY = h + paraH;
+    const innerRing: [number, number][] = [];
+    for (let i = 0; i < n; i++) {
+      const prevOut = edgeOutN[(i - 1 + n) % n];
+      const nextOut = edgeOutN[i];
+      const in0x = -prevOut[0];
+      const in0z = -prevOut[1];
+      const in1x = -nextOut[0];
+      const in1z = -nextOut[1];
+      let bx = in0x + in1x;
+      let bz = in0z + in1z;
+      const bl = Math.hypot(bx, bz);
+      let scale = 1.0;
+      if (bl > 1e-4) {
+        bx /= bl;
+        bz /= bl;
+        const dot = Math.max(0.35, bx * in0x + bz * in0z);
+        scale = Math.min(2.0, 1 / dot);
+      } else {
+        bx = in1x;
+        bz = in1z;
+      }
+      innerRing.push([ring[i][0] + bx * pt * scale, ring[i][1] + bz * pt * scale]);
+    }
+
+    const cTop = wallColorAtY(tint, topY);
+    for (let i = 0; i < n; i++) {
+      const ni = (i + 1) % n;
+      const [ax, az] = ring[i];
+      const [bx, bz] = ring[ni];
+      const [iax, iaz] = innerRing[i];
+      const [ibx, ibz] = innerRing[ni];
+      const len = Math.hypot(bx - ax, bz - az) || 1;
+      const [outX, outZ] = edgeOutN[i];
+
+      // Outer parapet face
+      pushQuad(
+        accs.trimLightAcc,
+        [ax, h, az],
+        [bx, h, bz],
+        [bx, topY, bz],
+        [ax, topY, az],
+        [outX, 0, outZ],
+        len,
+        paraH,
+        0,
+        0,
+        cTop,
+        cTop,
+      );
+      // Inner parapet drop face
+      pushQuad(
+        accs.trimLightAcc,
+        [ibx, deckY, ibz],
+        [iax, deckY, iaz],
+        [iax, topY, iaz],
+        [ibx, topY, ibz],
+        [-outX, 0, -outZ],
+        len,
+        topY - deckY,
+        0,
+        0,
+        cTop,
+        cTop,
+      );
+      // Top parapet coping cap (+Y upward)
+      pushQuad(
+        accs.trimLightAcc,
+        [ax, topY, az],
+        [bx, topY, bz],
+        [ibx, topY, ibz],
+        [iax, topY, iaz],
+        [0, 1, 0],
+        len,
+        pt,
+        0,
+        0,
+        tint,
+        tint,
+      );
+    }
+
+    // 3. Triangulate recessed roof cap with guaranteed +Y CCW winding
+    const contour2D = ring.map(([x, z]) => new THREE.Vector2(x, -z));
+    const faces = THREE.ShapeUtils.triangulateShape(contour2D, []);
+    for (const [i0, i1, i2] of faces) {
+      const p0 = ring[i0];
+      let p1 = ring[i1];
+      let p2 = ring[i2];
+      // Ensure CCW viewed from +Y: (x1-x0)*(z2-z0) - (z1-z0)*(x2-x0) < 0
+      const crossY = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+      if (crossY > 0) {
+        const tmp = p1;
+        p1 = p2;
+        p2 = tmp;
+      }
+      pushTri(
+        roofAcc,
+        [p0[0], deckY, p0[1]],
+        [p1[0], deckY, p1[1]],
+        [p2[0], deckY, p2[1]],
+        [0, 1, 0],
+        [p0[0], p0[1]],
+        [p1[0], p1[1]],
+        [p2[0], p2[1]],
+        tint,
+      );
+    }
+
+    // 4. Compact rooftop mechanical penthouse if footprint >= 180 m² and safely inside polygon
+    if (area >= 180) {
+      const mw = Math.min(11, Math.max(4.5, bboxW * 0.20));
+      const md = Math.min(9, Math.max(4.0, bboxD * 0.20));
+      const hw = mw * 0.5 + 1.2;
+      const hd = md * 0.5 + 1.2;
+      const cornersOk = [
+        [cx - hw, cz - hd],
+        [cx + hw, cz - hd],
+        [cx + hw, cz + hd],
+        [cx - hw, cz + hd],
+      ].every(([px, pz]) => pointInPolyXZ(px, pz, ring));
+      if (cornersOk) {
+        emitBox(accs.trimLightAcc, accs.roofMetalAcc, cx, cz, 1, 0, 0, 0, deckY, mw, md, 2.5, tint);
+        emitBox(
+          accs.roofEquipAcc,
+          accs.roofEquipAcc,
+          cx,
+          cz,
+          1,
+          0,
+          0,
+          0,
+          deckY + 2.5,
+          mw * 0.55,
+          md * 0.52,
+          1.1,
+          tint,
+        );
+      }
+    }
+  }
 }
 
 function buildPolylineRibbon(
@@ -450,43 +975,127 @@ export function createContextWorld(
   group.name = 'xinglong_context_world';
   const disposables: (THREE.BufferGeometry | THREE.Material)[] = [];
 
-  // 1. Seven Distinct Architectural Compound Materials (each with its own PBR facade + dusk window map)
+  // 1. Seven Distinct 1024px Full-PBR Compound Materials (glass/wall roughness & metalness separation + live sky IBL!)
   const compoundMats = {} as Record<CompoundStyleId, THREE.MeshStandardMaterial>;
   for (const style of COMPOUND_STYLES) {
     const set = texLib?.compoundFacades[style] ?? texLib?.contextFacade ?? null;
     const isTech = style === 'tech_ribbon' || style === 'tech_stepped';
     const mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xffffff),
-      roughness: isTech ? 0.68 : 0.84,
-      metalness: isTech ? 0.20 : 0.05,
+      roughness: 1.0,
+      metalness: 0.85,
       map: set?.map ?? null,
-      bumpMap: set?.bumpMap ?? null,
-      bumpScale: 0.065,
+      normalMap: set?.normalMap ?? null,
+      normalScale: new THREE.Vector2(0.75, 0.75),
       roughnessMap: set?.roughnessMap ?? null,
-      emissive: new THREE.Color(isTech ? 0xffe4b8 : 0xffcc7c),
+      metalnessMap: set?.metalnessMap ?? null,
+      emissive: new THREE.Color(0xffffff),
       emissiveMap: set?.emissiveMap ?? null,
       emissiveIntensity: 0.0,
+      envMapIntensity: isTech ? 1.55 : 1.15,
+      vertexColors: true,
     });
     compoundMats[style] = mat;
     disposables.push(mat);
   }
 
-  const roofLightMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0xeef0f3),
-    roughness: 0.88,
-    metalness: 0.06,
-    map: texLib?.stoneLight.map ?? null,
-    bumpMap: texLib?.stoneLight.bumpMap ?? null,
-    bumpScale: 0.035,
+  // Ground-floor architectural stone plinth & commercial lobby storefront material
+  const podiumMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xf4f2ee),
+    roughness: 1.0,
+    metalness: 0.82,
+    map: texLib?.podiumBase.map ?? null,
+    normalMap: texLib?.podiumBase.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.72, 0.72),
+    roughnessMap: texLib?.podiumBase.roughnessMap ?? null,
+    metalnessMap: texLib?.podiumBase.metalnessMap ?? null,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: texLib?.podiumBase.emissiveMap ?? null,
+    emissiveIntensity: 0.0,
+    envMapIntensity: 1.25,
+    vertexColors: true,
   });
 
-  const roofDarkMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0x5d646e),
-    roughness: 0.82,
-    metalness: 0.18,
-    map: texLib?.concreteDark.map ?? null,
-    bumpMap: texLib?.concreteDark.bumpMap ?? null,
-    bumpScale: 0.04,
+  // Clean architectural parapet rims, balcony ledges & cornice trim
+  const trimLightMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xf2f4f6),
+    roughness: 0.84,
+    metalness: 0.08,
+    map: texLib?.pearlAluminum.map ?? texLib?.stoneLight.map ?? null,
+    bumpMap: texLib?.pearlAluminum.bumpMap ?? texLib?.stoneLight.bumpMap ?? null,
+    bumpScale: 0.03,
+    roughnessMap: texLib?.pearlAluminum.roughnessMap ?? null,
+    vertexColors: true,
+  });
+
+  // 4 Realistic Non-Black Architectural Roof PBR Materials
+  const roofGravelMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xe6eaee),
+    roughness: 0.96,
+    metalness: 0.02,
+    map: texLib?.roofGravel.map ?? null,
+    normalMap: texLib?.roofGravel.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughnessMap: texLib?.roofGravel.roughnessMap ?? null,
+    vertexColors: true,
+  });
+
+  const roofWarmMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xeee9df),
+    roughness: 0.94,
+    metalness: 0.02,
+    map: texLib?.roofWarm.map ?? null,
+    normalMap: texLib?.roofWarm.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.60, 0.60),
+    roughnessMap: texLib?.roofWarm.roughnessMap ?? null,
+    vertexColors: true,
+  });
+
+  const roofMetalMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xdfe6ed),
+    roughness: 0.88,
+    metalness: 0.72,
+    map: texLib?.roofMetal.map ?? null,
+    normalMap: texLib?.roofMetal.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.70, 0.70),
+    roughnessMap: texLib?.roofMetal.roughnessMap ?? null,
+    metalnessMap: texLib?.roofMetal.metalnessMap ?? null,
+    envMapIntensity: 1.15,
+    vertexColors: true,
+  });
+
+  const roofTerraMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xcfa992),
+    roughness: 0.90,
+    metalness: 0.04,
+    map: texLib?.roofTerra.map ?? null,
+    normalMap: texLib?.roofTerra.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: texLib?.roofTerra.roughnessMap ?? null,
+    vertexColors: true,
+  });
+
+  const roofEquipMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xd2dae2),
+    roughness: 0.84,
+    metalness: 0.62,
+    map: texLib?.roofEquip.map ?? null,
+    normalMap: texLib?.roofEquip.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.70, 0.70),
+    roughnessMap: texLib?.roofEquip.roughnessMap ?? null,
+    metalnessMap: texLib?.roofEquip.metalnessMap ?? null,
+    envMapIntensity: 1.05,
+    vertexColors: true,
+  });
+
+  const skylightGlassMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0xbdd4e4),
+    roughness: 0.14,
+    metalness: 0.42,
+    map: texLib?.glassCurtain.map ?? null,
+    roughnessMap: texLib?.glassCurtain.roughnessMap ?? null,
+    envMapIntensity: 1.5,
+    vertexColors: true,
   });
 
   const turfRoofMat = new THREE.MeshStandardMaterial({
@@ -497,34 +1106,29 @@ export function createContextWorld(
     normalMap: texLib?.turfGarden.normalMap ?? null,
     normalScale: new THREE.Vector2(0.55, 0.55),
     roughnessMap: texLib?.turfGarden.roughnessMap ?? null,
+    vertexColors: true,
   });
-  disposables.push(roofLightMat, roofDarkMat, turfRoofMat);
 
-  // 1A. Real OSM building polygons (styled to match their compound typology, with clean stone roof caps!)
-  const osmGroup = new THREE.Group();
-  osmGroup.name = 'osm_buildings_3d';
-  for (const b of bundle.osmBuildings) {
-    const geo = buildExtrudedPolygonMesh(b.pts, b.h, 0);
-    if (!geo) continue;
-    disposables.push(geo);
-    const mat = compoundMats[b.style] ?? compoundMats.tech_ribbon;
-    // ExtrudeGeometry group 0 = top/bottom caps (clean architectural roof), group 1 = vertical curtain walls
-    const mesh = new THREE.Mesh(geo, [roofLightMat, mat]);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    osmGroup.add(mesh);
-  }
-  group.add(osmGroup);
+  disposables.push(
+    podiumMat,
+    trimLightMat,
+    roofGravelMat,
+    roofWarmMat,
+    roofMetalMat,
+    roofTerraMat,
+    roofEquipMat,
+    skylightGlassMat,
+    turfRoofMat,
+  );
 
-  // 1B. Multi-Style Compound & Ancillary Buildings (821+ buildings batched into ~10 draw calls!)
-  if (bundle.contextBuildings.length > 0) {
-    const { wallAccs, roofLightAcc, roofDarkAcc, turfRoofAcc } = buildCompoundBuildingMeshes(
-      bundle.contextBuildings,
-    );
+  // 1A + 1B. All 60 Real OSM Buildings + 1,846 Compound Buildings batched together into ~16 clean draw calls!
+  if (bundle.contextBuildings.length > 0 || bundle.osmBuildings.length > 0) {
+    const bldgAccs = makeBuildingAccumulators();
+    emitOsmBuildingsIntoAccumulators(bundle.osmBuildings, bldgAccs);
+    emitCompoundBuildingsIntoAccumulators(bundle.contextBuildings, bldgAccs);
 
     for (const style of COMPOUND_STYLES) {
-      const geo = accToGeo(wallAccs[style]);
+      const geo = accToGeo(bldgAccs.wallAccs[style], true);
       if (!geo) continue;
       disposables.push(geo);
       const mesh = new THREE.Mesh(geo, compoundMats[style]);
@@ -536,11 +1140,17 @@ export function createContextWorld(
     }
 
     for (const [acc, mat, nm] of [
-      [roofLightAcc, roofLightMat, 'compound_roofs_light'],
-      [roofDarkAcc, roofDarkMat, 'compound_roofs_dark'],
-      [turfRoofAcc, turfRoofMat, 'compound_roofs_turf'],
+      [bldgAccs.podiumAcc, podiumMat, 'compound_ground_podiums'],
+      [bldgAccs.trimLightAcc, trimLightMat, 'compound_parapets_trim'],
+      [bldgAccs.roofGravelAcc, roofGravelMat, 'compound_roofs_gravel'],
+      [bldgAccs.roofWarmAcc, roofWarmMat, 'compound_roofs_warm'],
+      [bldgAccs.roofMetalAcc, roofMetalMat, 'compound_roofs_metal'],
+      [bldgAccs.roofTerraAcc, roofTerraMat, 'compound_roofs_terracotta'],
+      [bldgAccs.roofEquipAcc, roofEquipMat, 'compound_roofs_equipment'],
+      [bldgAccs.skylightAcc, skylightGlassMat, 'compound_roofs_skylights'],
+      [bldgAccs.turfRoofAcc, turfRoofMat, 'compound_roofs_turf'],
     ] as const) {
-      const geo = accToGeo(acc);
+      const geo = accToGeo(acc, true);
       if (!geo) continue;
       disposables.push(geo);
       const mesh = new THREE.Mesh(geo, mat);
@@ -585,6 +1195,10 @@ export function createContextWorld(
   });
   disposables.push(roadAsphaltMat, roadCurbMat, roadDashMat, plazaWalkMat);
 
+  const compoundRoadsGroup = new THREE.Group();
+  compoundRoadsGroup.name = 'compound_roads_group';
+  group.add(compoundRoadsGroup);
+
   if ((bundle.compoundRoads && bundle.compoundRoads.length > 0) || (bundle.compoundPlazas && bundle.compoundPlazas.length > 0)) {
     const { curbAcc, asphaltAcc, dashAcc, plazaWalkAcc } = buildCompoundRoadMeshes(
       bundle.compoundRoads ?? [],
@@ -603,7 +1217,7 @@ export function createContextWorld(
       mesh.name = nm;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
-      group.add(mesh);
+      compoundRoadsGroup.add(mesh);
     }
   }
 
@@ -656,9 +1270,13 @@ export function createContextWorld(
   const waterfrontPark = createWaterfrontPark(bundle, texLib, landShoreMap);
   if (waterfrontPark) group.add(waterfrontPark.group);
 
-  // 2B. Dense Park-City Vegetation (100,000+ street trees, lakeside Dawn Redwoods, ginkgos & shrubs in 5 draw calls!)
-  const denseVeg = createDenseVegetation(bundle.vegetation ?? [], texLib);
+  // 2B. Spatially Zoned Park-City Vegetation (Waterfront Park autumn groves; orderly multi-saturation green urban trees)
+  const denseVeg = createDenseVegetation(bundle, texLib);
   group.add(denseVeg.group);
+
+  // 2C. Organic PBR Textured Urban Lawn & Greenbelt Turf beneath all non-park trees & shrubs (y = 0.022)
+  const urbanTurf = createUrbanGreenbeltTurf(bundle, denseVeg.outsidePlants, texLib);
+  group.add(urbanTurf.mesh);
 
   // 3. North Shore Rippled Golden Sandy Beach (兴隆长滩)
   if (bundle.beach.length >= 4) {
@@ -845,11 +1463,16 @@ export function createContextWorld(
   }
 
   // 5B. Crisp Architectural 3D Road & Greenway Bridges Spanning Xinglong Tributary Channels
-  //     Ensures Zizhou Ave, East Ring Rd, Tongzi Rd & park footbridges pass cleanly ABOVE flowing 3D river water!
+  //     Uses continuous PBR asphalt + aligned white lane dashes matching urbanRoads.ts avenues!
   const roadBridgeDeckMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0xf4f5f2),
-    roughness: 0.82,
-    metalness: 0.04,
+    color: new THREE.Color(0xcfd6de),
+    roughness: 0.94,
+    metalness: 0.06,
+    map: texLib?.roadAvenue.map ?? null,
+    normalMap: texLib?.roadAvenue.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: texLib?.roadAvenue.roughnessMap ?? null,
+    envMapIntensity: 0.85,
   });
   const roadBridgeCurbMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(0xdce0e4),
@@ -869,6 +1492,7 @@ export function createContextWorld(
     const deckY = isRoad ? WATER_LEVEL_Y + 0.56 : WATER_LEVEL_Y + 0.44;
     const curbY = deckY + (isRoad ? 0.34 : 0.24);
     const halfW = rb.width * 0.5;
+    let arcV = 0;
 
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, az] = pts[i];
@@ -877,19 +1501,40 @@ export function createContextWorld(
       const dz = bz - az;
       const len = Math.hypot(dx, dz);
       if (len < 0.4) continue;
-      const nx = -dz / len;
-      const nz = dx / len;
+      const ux = dx / len;
+      const uz = dz / len;
+      const nx = -uz;
+      const nz = ux;
 
-      emitFlatSegmentQuad(
-        isRoad ? roadBridgeDeckAcc : footBridgeDeckAcc,
-        ax,
-        az,
-        bx,
-        bz,
-        rb.width,
-        deckY,
-        0.5,
-      );
+      if (isRoad) {
+        const ext = 0.5;
+        const sx = ax - ux * ext;
+        const sz = az - uz * ext;
+        const ex = bx + ux * ext;
+        const ez = bz + uz * ext;
+        const v0 = arcV;
+        const v1 = arcV + (len + ext * 2) / 18.0;
+        arcV = v1;
+        // Align u in [0..1] strictly across bridge width & v along length (matches texLib.roadAvenue!)
+        const p0: [number, number, number] = [sx + nx * halfW, deckY, sz + nz * halfW];
+        const p1: [number, number, number] = [ex + nx * halfW, deckY, ez + nz * halfW];
+        const p2: [number, number, number] = [ex - nx * halfW, deckY, ez - nz * halfW];
+        const p3: [number, number, number] = [sx - nx * halfW, deckY, sz - nz * halfW];
+        roadBridgeDeckAcc.pos.push(...p0, ...p1, ...p2, ...p0, ...p2, ...p3);
+        for (let k = 0; k < 6; k++) roadBridgeDeckAcc.norm.push(0, 1, 0);
+        roadBridgeDeckAcc.uv.push(0, v0, 0, v1, 1, v1, 0, v0, 1, v1, 1, v0);
+      } else {
+        emitFlatSegmentQuad(
+          footBridgeDeckAcc,
+          ax,
+          az,
+          bx,
+          bz,
+          rb.width,
+          deckY,
+          0.5,
+        );
+      }
       for (const side of [-1, 1]) {
         emitFlatSegmentQuad(
           roadBridgeCurbAcc,
@@ -921,13 +1566,22 @@ export function createContextWorld(
     group.add(m);
   }
 
+  let prevCompoundRoadsVis = true;
+  let prevUrbanTurfVis = true;
+
   return {
     group,
     updateTheme(solar, basemap) {
       const g = solar.nightGlow;
       const isNight = basemap === 'dark' || solar.isDarkTheme;
-      const wallTint = basemap === 'dark' ? 0x455366 : isNight ? 0x768496 : 0xffffff;
-      const emissiveStrength = isNight ? 0.55 + g * 1.45 : g * 0.72;
+      const isSat = basemap === 'satellite' && !isNight;
+
+      // Adaptive basemap & day/night palette:
+      // - Positron: crisp bright modern Chengdu architecture
+      // - Satellite: gentle 10-15% warm-neutral attenuation so buildings sit naturally in aerial imagery
+      // - Dark/Night: cool sky-lit architectural silhouettes (never pitch-black roofs) + rich warm/cool window glow
+      const wallTint = basemap === 'dark' ? 0x526072 : isNight ? 0x768496 : isSat ? 0xe3dfd8 : 0xffffff;
+      const emissiveStrength = isNight ? 0.72 + g * 1.55 : g * 0.85;
 
       for (const style of COMPOUND_STYLES) {
         const mat = compoundMats[style];
@@ -935,18 +1589,29 @@ export function createContextWorld(
         mat.emissiveIntensity = emissiveStrength;
       }
 
-      roofLightMat.color.setHex(basemap === 'dark' ? 0x2c3848 : isNight ? 0x626f80 : 0xf0f2f5);
-      roofDarkMat.color.setHex(basemap === 'dark' ? 0x1e2733 : isNight ? 0x3b4450 : 0x626a74);
+      podiumMat.color.setHex(basemap === 'dark' ? 0x4c5868 : isNight ? 0x6c7888 : isSat ? 0xd8d3ca : 0xf4f2ee);
+      podiumMat.emissiveIntensity = isNight ? 0.95 + g * 1.65 : g * 0.90;
+
+      trimLightMat.color.setHex(basemap === 'dark' ? 0x505c6c : isNight ? 0x788596 : isSat ? 0xd8d5ce : 0xf2f4f6);
+      roofGravelMat.color.setHex(basemap === 'dark' ? 0x485464 : isNight ? 0x6b7788 : isSat ? 0xc9c7c2 : 0xe6eaee);
+      roofWarmMat.color.setHex(basemap === 'dark' ? 0x4d5664 : isNight ? 0x727c8a : isSat ? 0xd2cbc0 : 0xeee9df);
+      roofMetalMat.color.setHex(basemap === 'dark' ? 0x4c596a : isNight ? 0x707f92 : isSat ? 0xc4c9ce : 0xdfe6ed);
+      roofTerraMat.color.setHex(basemap === 'dark' ? 0x4d464a : isNight ? 0x726462 : isSat ? 0xb59581 : 0xcfa992);
+      roofEquipMat.color.setHex(basemap === 'dark' ? 0x465260 : isNight ? 0x687686 : isSat ? 0xb9bfc6 : 0xd2dae2);
+      skylightGlassMat.color.setHex(basemap === 'dark' ? 0x3b5068 : isNight ? 0x5d7692 : isSat ? 0xa5bac9 : 0xbdd4e4);
+
+      compoundRoadsGroup.visible = basemap !== 'satellite';
       roadAsphaltMat.color.setHex(
         basemap === 'dark' ? 0x526070 : isNight ? 0x808d9c : basemap === 'satellite' ? 0x9aa3ad : 0xc2cad3,
       );
       roadCurbMat.color.setHex(basemap === 'dark' ? 0x3b4858 : isNight ? 0x6a7684 : 0xdbe0e6);
       roadDashMat.color.setHex(basemap === 'dark' ? 0x6e7f92 : isNight ? 0x9aa6b5 : 0xf4f7fa);
       plazaWalkMat.color.setHex(basemap === 'dark' ? 0x45505e : isNight ? 0x848b94 : 0xebe5da);
+      const turfScale = isSat ? 0.86 : 1.0;
       turfRoofMat.color.setRGB(
-        0.90 * (1 - g * 0.60) + 0.08,
-        0.94 * (1 - g * 0.56) + 0.10,
-        0.81 * (1 - g * 0.54) + 0.09,
+        (0.90 * (1 - g * 0.58) + 0.08) * turfScale,
+        (0.94 * (1 - g * 0.54) + 0.10) * turfScale,
+        (0.81 * (1 - g * 0.52) + 0.09) * turfScale,
       );
 
       greenwayMat.emissiveIntensity = 0.05 + g * 2.1;
@@ -956,11 +1621,12 @@ export function createContextWorld(
       islandTurf.updateTheme(solar, basemap);
       islandBankMat.color.setHex(basemap === 'dark' ? 0x24302c : isNight ? 0x3b4840 : 0x6d7c6a);
       roadBridgeDeckMat.color.setHex(
-        basemap === 'dark' ? 0x27313d : isNight ? 0x5c6774 : basemap === 'satellite' ? 0x9aa2aa : 0xf4f5f2,
+        basemap === 'dark' ? 0x566475 : isNight ? 0x8a97a6 : basemap === 'satellite' ? 0x9aa2aa : 0xcfd6de,
       );
       roadBridgeCurbMat.color.setHex(basemap === 'dark' ? 0x384554 : isNight ? 0x7a8592 : 0xdce0e4);
       urbanRoadscape?.updateTheme(solar, basemap);
       waterfrontPark?.updateTheme(solar, basemap);
+      urbanTurf.updateTheme(solar, basemap);
       denseVeg.updateSolar(solar);
     },
     updateAnimation(timeSec: number) {
@@ -971,22 +1637,44 @@ export function createContextWorld(
       for (const style of COMPOUND_STYLES) {
         const mat = compoundMats[style];
         const isTech = style === 'tech_ribbon' || style === 'tech_stepped';
-        if (isTech) {
-          mat.roughness = enabled ? 0.38 : 0.68;
-          mat.metalness = enabled ? 0.36 : 0.20;
-          mat.envMapIntensity = enabled ? 1.85 : 1.0;
-        } else {
-          mat.roughness = enabled ? 0.78 : 0.84;
-          mat.envMapIntensity = enabled ? 1.25 : 0.9;
-        }
+        mat.roughness = enabled ? 0.94 : 1.0;
+        mat.metalness = enabled ? 0.96 : 0.78;
+        mat.envMapIntensity = enabled ? (isTech ? 1.85 : 1.35) : isTech ? 1.15 : 0.85;
       }
+      podiumMat.roughness = enabled ? 0.94 : 1.0;
+      podiumMat.metalness = enabled ? 0.92 : 0.75;
+      podiumMat.envMapIntensity = enabled ? 1.45 : 0.95;
+      roofMetalMat.envMapIntensity = enabled ? 1.45 : 0.95;
+      roofEquipMat.envMapIntensity = enabled ? 1.30 : 0.85;
+      skylightGlassMat.envMapIntensity = enabled ? 1.85 : 1.15;
     },
     setVegetationVisible(visible: boolean) {
       denseVeg.group.visible = visible;
     },
+    setReflectionPassMode(inReflection: boolean) {
+      // Skip ~45k low-lying ground shrubs during planar mirror reflection (zero visual difference, big GPU win!)
+      denseVeg.setShrubsVisible(!inReflection);
+    },
+    setDepthPassMode(inDepth: boolean) {
+      // Skip flat ground overlays (y < 0.1m) during depth pass; analytical y=0 plane reconstructs ground exactly!
+      if (inDepth) {
+        prevCompoundRoadsVis = compoundRoadsGroup.visible;
+        prevUrbanTurfVis = urbanTurf.mesh.visible;
+        compoundRoadsGroup.visible = false;
+        urbanTurf.mesh.visible = false;
+        waterfrontPark?.setGroundTurfVisible(false);
+        urbanRoadscape?.setFlatRoadsVisible(false);
+      } else {
+        compoundRoadsGroup.visible = prevCompoundRoadsVis;
+        urbanTurf.mesh.visible = prevUrbanTurfVis;
+        waterfrontPark?.setGroundTurfVisible(true);
+        urbanRoadscape?.setFlatRoadsVisible(true);
+      }
+    },
     dispose() {
       urbanRoadscape?.dispose();
       waterfrontPark?.dispose();
+      urbanTurf.dispose();
       denseVeg.dispose();
       islandTurf.dispose();
       landShoreMap.dispose();

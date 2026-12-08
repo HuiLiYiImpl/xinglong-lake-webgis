@@ -6,6 +6,7 @@ export interface PbrTextureSet {
   normalMap?: THREE.Texture;
   bumpMap?: THREE.Texture;
   roughnessMap?: THREE.Texture;
+  metalnessMap?: THREE.Texture;
   emissiveMap?: THREE.Texture;
   dispose: () => void;
 }
@@ -33,6 +34,12 @@ export interface ArchitecturalTextureLibrary {
   roadStreet: PbrTextureSet;
   roadCompoundAsphalt: PbrTextureSet;
   plazaPaver: PbrTextureSet;
+  roofGravel: PbrTextureSet;
+  roofWarm: PbrTextureSet;
+  roofMetal: PbrTextureSet;
+  roofTerra: PbrTextureSet;
+  roofEquip: PbrTextureSet;
+  podiumBase: PbrTextureSet;
   contextFacade: PbrTextureSet;
   compoundFacades: Record<CompoundStyleId, PbrTextureSet>;
   dispose: () => void;
@@ -80,23 +87,27 @@ function makeSet(
   rx = 1,
   ry = 1,
   normal: HTMLCanvasElement | null = null,
+  metal: HTMLCanvasElement | null = null,
 ): PbrTextureSet {
   const map = toTex(albedo, true, anisotropy, rx, ry);
   const normalMap = normal ? toTex(normal, false, anisotropy, rx, ry) : undefined;
   const bumpMap = bump ? toTex(bump, false, anisotropy, rx, ry) : undefined;
   const roughnessMap = rough ? toTex(rough, false, anisotropy, rx, ry) : undefined;
+  const metalnessMap = metal ? toTex(metal, false, anisotropy, rx, ry) : undefined;
   const emissiveMap = emissive ? toTex(emissive, true, anisotropy, rx, ry) : undefined;
   return {
     map,
     normalMap,
     bumpMap,
     roughnessMap,
+    metalnessMap,
     emissiveMap,
     dispose() {
       map.dispose();
       normalMap?.dispose();
       bumpMap?.dispose();
       roughnessMap?.dispose();
+      metalnessMap?.dispose();
       emissiveMap?.dispose();
     },
   };
@@ -104,7 +115,7 @@ function makeSet(
 
 /**
  * Computes a seamless toroidal tangent-space normal map via 3x3 Sobel gradients
- * from a grayscale heightfield canvas.
+ * from a grayscale heightfield canvas (flat Uint8ClampedArray indexing for fast 1024px generation).
  */
 function heightToNormalCanvas(heightCanvas: HTMLCanvasElement, strength = 2.6): HTMLCanvasElement {
   const w = heightCanvas.width;
@@ -114,38 +125,34 @@ function heightToNormalCanvas(heightCanvas: HTMLCanvasElement, strength = 2.6): 
   const [nc, nCtx] = makeCanvas(w, h);
   const dstImg = nCtx.createImageData(w, h);
   const dst = dstImg.data;
-
-  const sampleH = (x: number, y: number): number => {
-    const wx = ((x % w) + w) % w;
-    const wy = ((y % h) + h) % h;
-    return src[(wy * w + wx) * 4] / 255;
-  };
+  const scale = strength / 255;
 
   for (let y = 0; y < h; y++) {
+    const yUp = (y === 0 ? h - 1 : y - 1) * w;
+    const yMid = y * w;
+    const yDn = (y === h - 1 ? 0 : y + 1) * w;
+
     for (let x = 0; x < w; x++) {
-      const tl = sampleH(x - 1, y - 1);
-      const t = sampleH(x, y - 1);
-      const tr = sampleH(x + 1, y - 1);
-      const l = sampleH(x - 1, y);
-      const r = sampleH(x + 1, y);
-      const bl = sampleH(x - 1, y + 1);
-      const b = sampleH(x, y + 1);
-      const br = sampleH(x + 1, y + 1);
+      const xL = x === 0 ? w - 1 : x - 1;
+      const xR = x === w - 1 ? 0 : x + 1;
 
-      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
-      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
-      let nx = -dx;
-      let ny = -dy;
-      let nz = 1.0;
-      const invLen = 1 / Math.hypot(nx, ny, nz);
-      nx *= invLen;
-      ny *= invLen;
-      nz *= invLen;
+      const tl = src[(yUp + xL) << 2];
+      const t = src[(yUp + x) << 2];
+      const tr = src[(yUp + xR) << 2];
+      const l = src[(yMid + xL) << 2];
+      const r = src[(yMid + xR) << 2];
+      const bl = src[(yDn + xL) << 2];
+      const b = src[(yDn + x) << 2];
+      const br = src[(yDn + xR) << 2];
 
-      const idx = (y * w + x) * 4;
-      dst[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-      dst[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      const dx = (tr + (r << 1) + br - (tl + (l << 1) + bl)) * scale;
+      const dy = (bl + (b << 1) + br - (tl + (t << 1) + tr)) * scale;
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1.0);
+
+      const idx = (yMid + x) << 2;
+      dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
       dst[idx + 3] = 255;
     }
   }
@@ -1206,133 +1213,692 @@ function buildGreenwayTrack(aniso: number): PbrTextureSet {
   return makeSet(ac, bc, null, null, aniso, 0.12, 0.25, nc);
 }
 
-// 15. Parametric Architectural Compound Facade Builder (7 distinct harmonious Chengdu styles!)
+// 15. Parametric 1024x1024 Full-PBR Architectural Compound Facade Builder (7 realistic Chengdu Tianfu styles!)
 interface CompoundFacadeSpec {
   wallBg: string;
   spandrel: string;
-  windowFill: string;
+  windowTop: string;
+  windowBot: string;
   frameAccent: string;
   floors: number;
   cols: number;
   ribbon: boolean;
+  metalSpandrel: boolean;
   litChance: number;
   warmRatio: number; // 1 = warm home amber, 0.35 = mixed modern office
   seed: number;
 }
 
 function buildCompoundFacade(aniso: number, cfg: CompoundFacadeSpec): PbrTextureSet {
-  const S = 512;
+  const S = 1024;
   const [ac, a] = makeCanvas(S, S);
-  const [bc, b] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
   const [rc, r] = makeCanvas(S, S);
+  const [mc, m] = makeCanvas(S, S);
   const [ec, e] = makeCanvas(S, S);
   const rnd = makeHash(cfg.seed);
 
+  // Base matte wall albedo, elevated height, high roughness (~0.88), low dielectric metalness (~0.04)
   a.fillStyle = cfg.wallBg;
   a.fillRect(0, 0, S, S);
-  b.fillStyle = '#c8c8c8';
-  b.fillRect(0, 0, S, S);
-  r.fillStyle = '#d8d8d8';
+  h.fillStyle = '#d4d4d4';
+  h.fillRect(0, 0, S, S);
+  r.fillStyle = '#e2e2e2';
   r.fillRect(0, 0, S, S);
+  m.fillStyle = cfg.metalSpandrel ? '#2a2a2a' : '#0c0c0c';
+  m.fillRect(0, 0, S, S);
   e.fillStyle = '#000000';
   e.fillRect(0, 0, S, S);
+
+  // Subtle vertical cladding panel seams & fine architectural stone/stucco micro-grain across walls
+  const panelStep = S / (cfg.cols * 2);
+  for (let px = 0; px < S; px += panelStep) {
+    a.fillStyle = 'rgba(42,48,58,0.065)';
+    a.fillRect(Math.round(px), 0, 1.5, S);
+    h.fillStyle = '#b4b4b4';
+    h.fillRect(Math.round(px), 0, 1.5, S);
+  }
+  for (let i = 0; i < 4200; i++) {
+    const gx = Math.floor(rnd() * S);
+    const gy = Math.floor(rnd() * S);
+    const bright = rnd() > 0.5;
+    a.fillStyle = bright ? 'rgba(255,255,255,0.04)' : 'rgba(34,38,44,0.045)';
+    a.fillRect(gx, gy, 2, 2);
+    h.fillStyle = bright ? 'rgba(235,235,235,0.18)' : 'rgba(155,155,155,0.18)';
+    h.fillRect(gx, gy, 2, 2);
+  }
 
   const fh = S / cfg.floors;
   const cw = S / cfg.cols;
 
+  const drawGlassPane = (
+    wx: number,
+    wy: number,
+    ww: number,
+    wh: number,
+    hasBalconyRail: boolean,
+  ) => {
+    // Multi-stop architectural sky-reflection glass gradient (upper sky catch -> deeper interior tint)
+    const g = a.createLinearGradient(wx, wy, wx, wy + wh);
+    g.addColorStop(0, cfg.windowTop);
+    g.addColorStop(0.45, cfg.windowBot);
+    g.addColorStop(1, '#2d3d4e');
+    a.fillStyle = g;
+    a.fillRect(wx, wy, ww, wh);
+
+    // Subtle per-pane glass reflection tint variation (like real Low-E glazing units)
+    const paneTint = (rnd() - 0.5) * 18;
+    a.fillStyle =
+      paneTint > 0
+        ? `rgba(215,236,252,${(paneTint / 160).toFixed(3)})`
+        : `rgba(18,28,40,${(-paneTint / 150).toFixed(3)})`;
+    a.fillRect(wx, wy, ww, wh);
+
+    // Recessed window height + glossy glass roughness (~0.11..0.18) + reflective metalness (~0.34..0.50)
+    h.fillStyle = '#484848';
+    h.fillRect(wx, wy, ww, wh);
+    const rv = 28 + Math.round(rnd() * 18);
+    r.fillStyle = `rgb(${rv},${rv},${rv})`;
+    r.fillRect(wx, wy, ww, wh);
+    const mv = 88 + Math.round(rnd() * 38);
+    m.fillStyle = `rgb(${mv},${mv},${mv})`;
+    m.fillRect(wx, wy, ww, wh);
+
+    // Interior ceiling soffit & subtle depth band
+    a.fillStyle = 'rgba(210,224,236,0.16)';
+    a.fillRect(wx + 2, wy + 3, ww - 4, Math.max(3, wh * 0.14));
+
+    // Randomized venetian blinds / soft curtains in top 15%..45% of room window
+    const blindRoll = rnd();
+    if (blindRoll < 0.58) {
+      const bh = wh * (0.16 + rnd() * 0.28);
+      a.fillStyle = blindRoll < 0.30 ? 'rgba(228,224,214,0.30)' : 'rgba(184,196,208,0.24)';
+      a.fillRect(wx + 2, wy + 2, ww - 4, bh);
+      a.fillStyle = 'rgba(30,38,48,0.16)';
+      for (let by = wy + 6; by < wy + bh; by += 5) {
+        a.fillRect(wx + 2, by, ww - 4, 1);
+      }
+    } else if (blindRoll < 0.76) {
+      // Side curtain drape silhouettes
+      const drapeW = ww * (0.14 + rnd() * 0.10);
+      a.fillStyle = 'rgba(218,212,202,0.22)';
+      a.fillRect(wx + 2, wy + 2, drapeW, wh - 4);
+      a.fillRect(wx + ww - drapeW - 2, wy + 2, drapeW, wh - 4);
+    }
+
+    // Occasional subtle interior room partition or furniture silhouette at lower half
+    if (rnd() < 0.55) {
+      const px0 = wx + ww * (0.12 + rnd() * 0.42);
+      const pw0 = ww * (0.22 + rnd() * 0.26);
+      a.fillStyle = 'rgba(16,24,34,0.24)';
+      a.fillRect(px0, wy + wh * 0.54, pw0, wh * 0.44);
+    }
+
+    // Crisp recessed lintel shadow (top) & side jamb reveal shadow (left) for real 3D wall thickness
+    const topSh = a.createLinearGradient(wx, wy, wx, wy + Math.max(8, wh * 0.18));
+    topSh.addColorStop(0, 'rgba(12,18,26,0.52)');
+    topSh.addColorStop(1, 'rgba(12,18,26,0)');
+    a.fillStyle = topSh;
+    a.fillRect(wx, wy, ww, Math.max(8, wh * 0.18));
+
+    a.fillStyle = 'rgba(14,20,28,0.26)';
+    a.fillRect(wx, wy, Math.max(3, ww * 0.045), wh);
+
+    // Optional residential glass balcony guardrail strip at lower 26% of window bay
+    if (hasBalconyRail) {
+      const railY = wy + wh * 0.72;
+      a.fillStyle = 'rgba(222,232,240,0.28)';
+      a.fillRect(wx, railY, ww, wh * 0.28);
+      a.fillStyle = 'rgba(240,245,250,0.62)';
+      a.fillRect(wx, railY, ww, 2.5);
+      h.fillStyle = '#c8c8c8';
+      h.fillRect(wx, railY, ww, 3);
+    }
+
+    // Crisp aluminum/bronze center mullion & transom bar
+    if (ww > 42) {
+      const mx = Math.round(wx + ww * 0.5 - 1.5);
+      a.fillStyle = cfg.frameAccent;
+      a.fillRect(mx, wy, 3, wh);
+      a.fillStyle = 'rgba(255,255,255,0.20)';
+      a.fillRect(mx + 3, wy, 1, wh);
+      h.fillStyle = '#a8a8a8';
+      h.fillRect(mx, wy, 3, wh);
+      r.fillStyle = '#707070';
+      r.fillRect(mx, wy, 3, wh);
+      m.fillStyle = '#686868';
+      m.fillRect(mx, wy, 3, wh);
+    }
+
+    // Multi-temperature realistic night/dusk emissive interior (pure white material.emissive preserves hue!)
+    if (rnd() < cfg.litChance) {
+      const isWarm = rnd() < cfg.warmRatio;
+      const bright = 0.52 + rnd() * 0.48;
+      const topCol = isWarm
+        ? rnd() > 0.45
+          ? `rgba(255,222,158,${bright.toFixed(2)})`
+          : `rgba(255,240,208,${bright.toFixed(2)})`
+        : `rgba(220,238,255,${(bright * 0.94).toFixed(2)})`;
+      const botCol = isWarm
+        ? `rgba(242,172,94,${(bright * 0.72).toFixed(2)})`
+        : `rgba(164,204,242,${(bright * 0.72).toFixed(2)})`;
+      const eg = e.createLinearGradient(wx, wy + 3, wx, wy + wh - 3);
+      eg.addColorStop(0, topCol);
+      eg.addColorStop(0.28, topCol);
+      eg.addColorStop(1, botCol);
+      e.fillStyle = eg;
+      e.fillRect(wx + 3, wy + 3, ww - 6, wh - 6);
+
+      // Venetian blind dimming on upper part of lit room
+      if (blindRoll < 0.45) {
+        e.fillStyle = 'rgba(18,14,10,0.44)';
+        e.fillRect(wx + 3, wy + 3, ww - 6, wh * 0.28);
+      }
+      // Re-mask center mullion dark in emissive
+      if (ww > 42) {
+        e.fillStyle = '#000000';
+        e.fillRect(Math.round(wx + ww * 0.5 - 1.5), wy, 3, wh);
+      }
+    }
+  };
+
   for (let fl = 0; fl < cfg.floors; fl++) {
     const y = fl * fh;
-    // Floor spandrel band / architectural cornice line
+    const spandrelH = fh * 0.31;
+
+    // Floor slab spandrel band + architectural cornice drip-shadow & bright sill edge
     a.fillStyle = cfg.spandrel;
-    a.fillRect(0, y, S, fh * 0.32);
-    b.fillStyle = '#dedede';
-    b.fillRect(0, y, S, fh * 0.14);
+    a.fillRect(0, y, S, spandrelH);
+    h.fillStyle = '#e6e6e6';
+    h.fillRect(0, y, S, spandrelH * 0.45);
+    if (cfg.metalSpandrel) {
+      r.fillStyle = '#8e8e8e';
+      r.fillRect(0, y, S, spandrelH);
+      m.fillStyle = '#484848';
+      m.fillRect(0, y, S, spandrelH);
+    }
+
+    // Subtle cornice highlight at top of spandrel & soft cast shadow immediately beneath it
+    a.fillStyle = 'rgba(255,255,255,0.28)';
+    a.fillRect(0, y, S, 3);
+    a.fillStyle = 'rgba(26,34,44,0.16)';
+    a.fillRect(0, y + spandrelH - 3, S, 5);
+    h.fillStyle = '#848484';
+    h.fillRect(0, y + spandrelH - 2, S, 3);
+
+    const wy = y + spandrelH + 3;
+    const wh = fh * 0.61;
 
     if (cfg.ribbon) {
-      // Continuous horizontal curtain-wall ribbon window (tech / corporate parks)
-      a.fillStyle = cfg.windowFill;
-      a.fillRect(0, y + fh * 0.34, S, fh * 0.58);
-      b.fillStyle = '#5c5c5c';
-      b.fillRect(0, y + fh * 0.34, S, fh * 0.58);
-      r.fillStyle = '#363636';
-      r.fillRect(0, y + fh * 0.34, S, fh * 0.58);
-
+      // Continuous horizontal architectural curtain-wall ribbon
       for (let c = 0; c < cfg.cols; c++) {
         const x = c * cw;
-        a.fillStyle = cfg.frameAccent;
-        a.fillRect(x, y + fh * 0.34, 3, fh * 0.58);
-        b.fillStyle = '#9a9a9a';
-        b.fillRect(x, y + fh * 0.34, 3, fh * 0.58);
+        drawGlassPane(x + 3, wy, cw - 5, wh, false);
 
-        if (rnd() < cfg.litChance) {
-          const isWarm = rnd() < cfg.warmRatio;
-          const bright = 0.5 + rnd() * 0.5;
-          e.fillStyle = isWarm
-            ? `rgba(255, ${Math.round(206 + rnd() * 32)}, ${Math.round(138 + rnd() * 42)}, ${bright.toFixed(2)})`
-            : `rgba(215, 236, 255, ${(bright * 0.92).toFixed(2)})`;
-          e.fillRect(x + 4, y + fh * 0.38, cw - 6, fh * 0.48);
-        }
+        // Crisp vertical aluminum mullion post between panes
+        a.fillStyle = cfg.frameAccent;
+        a.fillRect(x, wy - 2, 4, wh + 4);
+        a.fillStyle = 'rgba(255,255,255,0.24)';
+        a.fillRect(x + 4, wy, 1.5, wh);
+        h.fillStyle = '#bdbdbd';
+        h.fillRect(x, wy - 2, 4, wh + 4);
+        r.fillStyle = '#626262';
+        r.fillRect(x, wy - 2, 4, wh + 4);
+        m.fillStyle = '#787878';
+        m.fillRect(x, wy - 2, 4, wh + 4);
       }
+      // Continuous light aluminum sill rail below ribbon glass
+      a.fillStyle = 'rgba(244,248,252,0.45)';
+      a.fillRect(0, wy + wh, S, 3);
+      h.fillStyle = '#efefef';
+      h.fillRect(0, wy + wh, S, 3);
     } else {
       // Punched / framed architectural windows & recessed loggia bays
+      const isRes = cfg.warmRatio >= 0.88;
       for (let c = 0; c < cfg.cols; c++) {
         const x = c * cw;
-        const pad = Math.max(4, Math.round(cw * 0.11));
+        const pad = Math.max(8, Math.round(cw * 0.11));
         const wx = x + pad;
         const ww = cw - pad * 2;
-        const wy = y + fh * 0.35;
-        const wh = fh * 0.56;
 
-        // Subtle architectural frame surround
+        // Crisp outer frame surround + projecting bottom stone/aluminum sill
         a.fillStyle = cfg.frameAccent;
-        a.fillRect(wx - 2, wy - 2, ww + 4, wh + 4);
-        a.fillStyle = cfg.windowFill;
-        a.fillRect(wx, wy, ww, wh);
+        a.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+        h.fillStyle = '#9a9a9a';
+        h.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
 
-        b.fillStyle = '#545454';
-        b.fillRect(wx, wy, ww, wh);
-        r.fillStyle = '#444444';
-        r.fillRect(wx, wy, ww, wh);
+        drawGlassPane(wx, wy, ww, wh, isRes && (c + fl) % 3 !== 0);
 
-        // Fine vertical mullion center bar on wider windows
-        if (ww > 28) {
-          a.fillStyle = cfg.frameAccent;
-          a.fillRect(wx + ww * 0.5 - 1, wy, 2, wh);
-        }
-
-        if (rnd() < cfg.litChance) {
-          const isWarm = rnd() < cfg.warmRatio;
-          const bright = 0.48 + rnd() * 0.52;
-          e.fillStyle = isWarm
-            ? `rgba(255, ${Math.round(198 + rnd() * 38)}, ${Math.round(124 + rnd() * 44)}, ${bright.toFixed(2)})`
-            : `rgba(220, 238, 255, ${(bright * 0.88).toFixed(2)})`;
-          e.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
-        }
+        // Bright projecting window sill ledge + micro-shadow under sill
+        a.fillStyle = 'rgba(255,255,255,0.42)';
+        a.fillRect(wx - 4, wy + wh + 2, ww + 8, 3.5);
+        a.fillStyle = 'rgba(24,30,38,0.20)';
+        a.fillRect(wx - 3, wy + wh + 5.5, ww + 6, 3);
+        h.fillStyle = '#f2f2f2';
+        h.fillRect(wx - 4, wy + wh + 2, ww + 8, 4);
       }
     }
   }
 
-  // Subtle vertical stone/stucco panel seams
-  for (let i = 0; i < 600; i++) {
-    const shade = rnd() > 0.5 ? 255 : 0;
-    a.fillStyle = `rgba(${shade},${shade},${shade},0.025)`;
-    a.fillRect(rnd() * S, rnd() * S, 2, 18);
+  const nc = heightToNormalCanvas(hc, 2.4);
+  // Tile covers ~26m wide x 26m tall (~7.5-8 floors at ~3.3m/floor)
+  return makeSet(ac, null, rc, ec, aniso, 0.038, 0.038, nc, mc);
+}
+
+// 15A-1. Light Cool-Grey Waterproof Membrane & Fine Ballast Gravel Flat Roof (512x512, ~11m tile)
+function buildRoofGravel(aniso: number): PbrTextureSet {
+  const S = 512;
+  const [ac, a] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
+  const [rc, r] = makeCanvas(S, S);
+  const rnd = makeHash(2401);
+
+  a.fillStyle = '#d0d6dc';
+  a.fillRect(0, 0, S, S);
+  h.fillStyle = '#808080';
+  h.fillRect(0, 0, S, S);
+  r.fillStyle = '#dcdcdc';
+  r.fillRect(0, 0, S, S);
+
+  // Subtle toroidal drainage slope & weathering cloud patches
+  for (let i = 0; i < 44; i++) {
+    const cx = rnd() * S;
+    const cy = rnd() * S;
+    const rad = 28 + rnd() * 68;
+    const dark = rnd() > 0.45;
+    for (const [dx, dy] of wrapOffsets(cx, cy, rad + 2, S)) {
+      const g = a.createRadialGradient(cx + dx, cy + dy, 2, cx + dx, cy + dy, rad);
+      g.addColorStop(0, dark ? 'rgba(130,140,152,0.16)' : 'rgba(242,246,250,0.18)');
+      g.addColorStop(1, 'rgba(208,214,220,0)');
+      a.fillStyle = g;
+      a.beginPath();
+      a.arc(cx + dx, cy + dy, rad, 0, Math.PI * 2);
+      a.fill();
+    }
   }
 
-  // Tile covers ~26m wide x 26m tall (~7.5-8 floors at ~3.3m/floor)
-  return makeSet(ac, bc, rc, ec, aniso, 0.038, 0.038);
+  // Waterproof membrane roll seams (every 64px) + expansion cross-joints
+  for (let y = 0; y < S; y += 64) {
+    a.fillStyle = 'rgba(108,118,130,0.22)';
+    a.fillRect(0, y, S, 2);
+    a.fillStyle = 'rgba(245,248,252,0.25)';
+    a.fillRect(0, y + 2, S, 1.5);
+    h.fillStyle = '#5e5e5e';
+    h.fillRect(0, y, S, 2);
+  }
+  for (let x = 0; x < S; x += 128) {
+    a.fillStyle = 'rgba(116,126,138,0.18)';
+    a.fillRect(x, 0, 2, S);
+    h.fillStyle = '#686868';
+    h.fillRect(x, 0, 2, S);
+  }
+
+  // Fine pale-grey ballast gravel aggregate speckle
+  for (let i = 0; i < 18000; i++) {
+    const x = Math.floor(rnd() * S);
+    const y = Math.floor(rnd() * S);
+    const sz = rnd() > 0.82 ? 2 : 1;
+    const v = 166 + Math.floor(rnd() * 72);
+    a.fillStyle = `rgba(${v},${v + 2},${v + 5},${(0.22 + rnd() * 0.24).toFixed(2)})`;
+    a.fillRect(x, y, sz, sz);
+    const hv = 96 + Math.floor(rnd() * 76);
+    h.fillStyle = `rgb(${hv},${hv},${hv})`;
+    h.fillRect(x, y, sz, sz);
+  }
+
+  const nc = heightToNormalCanvas(hc, 1.7);
+  return makeSet(ac, null, rc, null, aniso, 0.09, 0.09, nc);
+}
+
+// 15A-2. Warm Alabaster-Beige Elastomeric Concrete & Terrace Roof (512x512, ~10m tile)
+function buildRoofWarm(aniso: number): PbrTextureSet {
+  const S = 512;
+  const [ac, a] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
+  const [rc, r] = makeCanvas(S, S);
+  const rnd = makeHash(2402);
+
+  a.fillStyle = '#ded8cd';
+  a.fillRect(0, 0, S, S);
+  h.fillStyle = '#8c8c8c';
+  h.fillRect(0, 0, S, S);
+  r.fillStyle = '#d6d6d6';
+  r.fillRect(0, 0, S, S);
+
+  // 4x4 concrete roof slab panels with warm tonal variation
+  const n = 4;
+  const cell = S / n;
+  for (let ix = 0; ix < n; ix++) {
+    for (let iy = 0; iy < n; iy++) {
+      const shift = Math.round((rnd() - 0.5) * 14);
+      a.fillStyle = `rgb(${222 + shift},${216 + shift},${204 + shift})`;
+      a.fillRect(ix * cell + 2, iy * cell + 2, cell - 4, cell - 4);
+      const rg = 204 + Math.round((rnd() - 0.5) * 24);
+      r.fillStyle = `rgb(${rg},${rg},${rg})`;
+      r.fillRect(ix * cell + 2, iy * cell + 2, cell - 4, cell - 4);
+    }
+  }
+  // Crisp roof expansion joint grid
+  a.fillStyle = 'rgba(130,122,110,0.34)';
+  h.fillStyle = '#484848';
+  for (let i = 0; i < n; i++) {
+    a.fillRect(i * cell, 0, 2.5, S);
+    a.fillRect(0, i * cell, S, 2.5);
+    h.fillRect(i * cell, 0, 2.5, S);
+    h.fillRect(0, i * cell, S, 2.5);
+  }
+  // Fine sunlit concrete aggregate grain
+  for (let i = 0; i < 12000; i++) {
+    const x = Math.floor(rnd() * S);
+    const y = Math.floor(rnd() * S);
+    const bright = rnd() > 0.5;
+    a.fillStyle = bright ? 'rgba(255,252,244,0.16)' : 'rgba(136,128,114,0.14)';
+    a.fillRect(x, y, 2, 1.5);
+    h.fillStyle = bright ? '#a8a8a8' : '#747474';
+    h.fillRect(x, y, 2, 1.5);
+  }
+
+  const nc = heightToNormalCanvas(hc, 1.6);
+  return makeSet(ac, null, rc, null, aniso, 0.10, 0.10, nc);
+}
+
+// 15A-3. Bright Architectural Silver-Zinc Standing-Seam Metal Roof (512x512, ~8.5m tile)
+function buildRoofMetal(aniso: number): PbrTextureSet {
+  const S = 512;
+  const [ac, a] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
+  const [rc, r] = makeCanvas(S, S);
+  const [mc, m] = makeCanvas(S, S);
+  const rnd = makeHash(2403);
+
+  const cols = 16;
+  const colW = S / cols;
+  h.fillStyle = '#808080';
+  h.fillRect(0, 0, S, S);
+  m.fillStyle = '#9c9c9c';
+  m.fillRect(0, 0, S, S);
+
+  for (let c = 0; c < cols; c++) {
+    const shade = 202 + Math.round((rnd() - 0.5) * 14);
+    a.fillStyle = `rgb(${shade},${shade + 4},${shade + 9})`;
+    a.fillRect(c * colW, 0, colW, S);
+    const rg = 96 + Math.round((rnd() - 0.5) * 26);
+    r.fillStyle = `rgb(${rg},${rg},${rg})`;
+    r.fillRect(c * colW, 0, colW, S);
+  }
+  // Subtle brushed aluminum grain
+  for (let i = 0; i < 2400; i++) {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    const bright = rnd() > 0.5 ? 255 : 90;
+    a.fillStyle = `rgba(${bright},${bright},${bright},0.04)`;
+    a.fillRect(x, y, 1.2, 26 + rnd() * 64);
+  }
+  // Standing-seam ridges
+  for (let c = 0; c < cols; c++) {
+    const x = c * colW;
+    a.fillStyle = 'rgba(84,96,110,0.38)';
+    a.fillRect(x, 0, 2, S);
+    a.fillStyle = 'rgba(246,250,255,0.52)';
+    a.fillRect(x + 2, 0, 2, S);
+    h.fillStyle = '#ececec';
+    h.fillRect(x + 1, 0, 3, S);
+    h.fillStyle = '#484848';
+    h.fillRect(x + 4, 0, 1.5, S);
+    m.fillStyle = '#c4c4c4';
+    m.fillRect(x, 0, 3, S);
+  }
+  // Horizontal sheet lap seam
+  for (let y = 0; y < S; y += 256) {
+    a.fillStyle = 'rgba(92,102,116,0.22)';
+    a.fillRect(0, y, S, 2);
+    h.fillStyle = '#606060';
+    h.fillRect(0, y, S, 2);
+  }
+
+  const nc = heightToNormalCanvas(hc, 2.0);
+  return makeSet(ac, null, rc, null, aniso, 0.12, 0.12, nc, mc);
+}
+
+// 15A-4. Modern Sichuan Muted Warm Terracotta-Taupe Ceramic Roof Tiles (512x512, ~7m tile)
+function buildRoofTerra(aniso: number): PbrTextureSet {
+  const S = 512;
+  const [ac, a] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
+  const [rc, r] = makeCanvas(S, S);
+  const rnd = makeHash(2404);
+
+  const cols = 16;
+  const rows = 12;
+  const cw = S / cols;
+  const rh = S / rows;
+
+  a.fillStyle = '#bc9782';
+  a.fillRect(0, 0, S, S);
+  h.fillStyle = '#808080';
+  h.fillRect(0, 0, S, S);
+  r.fillStyle = '#c8c8c8';
+  r.fillRect(0, 0, S, S);
+
+  for (let row = 0; row < rows; row++) {
+    const y = row * rh;
+    for (let col = 0; col < cols; col++) {
+      const x = col * cw;
+      const shift = Math.round((rnd() - 0.5) * 18);
+      const rr = Math.min(245, Math.max(120, 188 + shift));
+      const gg = Math.min(230, Math.max(100, 152 + Math.round(shift * 0.85)));
+      const bb = Math.min(215, Math.max(88, 130 + Math.round(shift * 0.72)));
+
+      const tg = a.createLinearGradient(x, y, x + cw, y);
+      tg.addColorStop(0, `rgb(${rr - 16},${gg - 14},${bb - 12})`);
+      tg.addColorStop(0.5, `rgb(${rr + 8},${gg + 7},${bb + 6})`);
+      tg.addColorStop(1, `rgb(${rr - 18},${gg - 16},${bb - 14})`);
+      a.fillStyle = tg;
+      a.fillRect(x, y, cw, rh);
+
+      const hg = h.createLinearGradient(x, y, x + cw, y);
+      hg.addColorStop(0, '#585858');
+      hg.addColorStop(0.5, '#d6d6d6');
+      hg.addColorStop(1, '#505050');
+      h.fillStyle = hg;
+      h.fillRect(x, y, cw, rh);
+
+      const rg = 186 + Math.round((rnd() - 0.5) * 28);
+      r.fillStyle = `rgb(${rg},${rg},${rg})`;
+      r.fillRect(x, y, cw, rh);
+    }
+    // Horizontal tile overlap shadow line
+    a.fillStyle = 'rgba(62,42,32,0.34)';
+    a.fillRect(0, y, S, 3);
+    h.fillStyle = '#3c3c3c';
+    h.fillRect(0, y, S, 3);
+  }
+
+  const nc = heightToNormalCanvas(hc, 2.2);
+  return makeSet(ac, null, rc, null, aniso, 0.14, 0.14, nc);
+}
+
+// 15A-5. Light Brushed Aluminum Rooftop HVAC Louver / Equipment Housing (256x256)
+function buildRoofEquip(aniso: number): PbrTextureSet {
+  const S = 256;
+  const [ac, a] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
+  const [rc, r] = makeCanvas(S, S);
+  const [mc, m] = makeCanvas(S, S);
+  const rnd = makeHash(2405);
+
+  a.fillStyle = '#c4ccd4';
+  a.fillRect(0, 0, S, S);
+  h.fillStyle = '#a0a0a0';
+  h.fillRect(0, 0, S, S);
+  r.fillStyle = '#888888';
+  r.fillRect(0, 0, S, S);
+  m.fillStyle = '#8c8c8c';
+  m.fillRect(0, 0, S, S);
+
+  // Clean horizontal aluminum ventilation louver slats + frame border
+  for (let y = 16; y < S - 16; y += 12) {
+    a.fillStyle = 'rgba(68,78,90,0.44)';
+    a.fillRect(16, y, S - 32, 4);
+    a.fillStyle = 'rgba(244,248,252,0.42)';
+    a.fillRect(16, y + 4, S - 32, 2);
+    h.fillStyle = '#444444';
+    h.fillRect(16, y, S - 32, 4);
+    h.fillStyle = '#dcdcdc';
+    h.fillRect(16, y + 4, S - 32, 3);
+    r.fillStyle = '#b4b4b4';
+    r.fillRect(16, y, S - 32, 4);
+  }
+  a.strokeStyle = 'rgba(84,94,106,0.42)';
+  a.lineWidth = 4;
+  a.strokeRect(8, 8, S - 16, S - 16);
+
+  for (let i = 0; i < 600; i++) {
+    const shade = rnd() > 0.5 ? 255 : 60;
+    a.fillStyle = `rgba(${shade},${shade},${shade},0.03)`;
+    a.fillRect(rnd() * S, rnd() * S, 18, 1);
+  }
+
+  const nc = heightToNormalCanvas(hc, 2.0);
+  return makeSet(ac, null, rc, null, aniso, 0.28, 0.28, nc, mc);
+}
+
+// 15A-6. Ground-Floor Architectural Stone Plinth & Retail/Lobby Storefront Glass (1024x1024)
+function buildPodiumBase(aniso: number): PbrTextureSet {
+  const S = 1024;
+  const [ac, a] = makeCanvas(S, S);
+  const [hc, h] = makeCanvas(S, S);
+  const [rc, r] = makeCanvas(S, S);
+  const [mc, m] = makeCanvas(S, S);
+  const [ec, e] = makeCanvas(S, S);
+  const rnd = makeHash(2406);
+
+  // Warm neutral limestone/granite ground-floor surround
+  a.fillStyle = '#cfc9be';
+  a.fillRect(0, 0, S, S);
+  h.fillStyle = '#dadada';
+  h.fillRect(0, 0, S, S);
+  r.fillStyle = '#dcdcdc';
+  r.fillRect(0, 0, S, S);
+  m.fillStyle = '#121212';
+  m.fillRect(0, 0, S, S);
+  e.fillStyle = '#000000';
+  e.fillRect(0, 0, S, S);
+
+  // Ashlar stone joint grid across ground piers & lintel fascia
+  const stoneRowH = S / 8;
+  const stoneColW = S / 8;
+  for (let ry = 0; ry < 8; ry++) {
+    for (let cx = 0; cx < 8; cx++) {
+      const sh = Math.round((rnd() - 0.5) * 14);
+      a.fillStyle = `rgb(${206 + sh},${200 + sh},${189 + sh})`;
+      a.fillRect(cx * stoneColW + 1, ry * stoneRowH + 1, stoneColW - 2, stoneRowH - 2);
+    }
+    a.fillStyle = 'rgba(72,68,62,0.22)';
+    a.fillRect(0, ry * stoneRowH, S, 2);
+    h.fillStyle = '#929292';
+    h.fillRect(0, ry * stoneRowH, S, 2);
+  }
+
+  // Dark granite base kickplate along bottom 8%
+  a.fillStyle = '#7e7b74';
+  a.fillRect(0, S * 0.91, S, S * 0.09);
+  h.fillStyle = '#e8e8e8';
+  h.fillRect(0, S * 0.91, S, S * 0.09);
+
+  // Architectural cornice fascia along top 16%
+  a.fillStyle = '#dad5cb';
+  a.fillRect(0, 0, S, S * 0.16);
+  a.fillStyle = 'rgba(26,30,36,0.24)';
+  a.fillRect(0, S * 0.16, S, 10);
+  h.fillStyle = '#ececec';
+  h.fillRect(0, 0, S, S * 0.16);
+
+  // 4 tall recessed storefront / residential lobby glass bays with dark-bronze frames
+  const bays = 4;
+  const bayW = S / bays;
+  const glassTop = Math.round(S * 0.19);
+  const glassH = Math.round(S * 0.72);
+  for (let b = 0; b < bays; b++) {
+    const gx = Math.round(b * bayW + bayW * 0.12);
+    const gw = Math.round(bayW * 0.76);
+
+    // Bronze-charcoal architectural portal frame
+    a.fillStyle = '#484a4f';
+    a.fillRect(gx - 6, glassTop - 6, gw + 12, glassH + 6);
+    h.fillStyle = '#989898';
+    h.fillRect(gx - 6, glassTop - 6, gw + 12, glassH + 6);
+    r.fillStyle = '#686868';
+    r.fillRect(gx - 6, glassTop - 6, gw + 12, glassH + 6);
+    m.fillStyle = '#727272';
+    m.fillRect(gx - 6, glassTop - 6, gw + 12, glassH + 6);
+
+    // Tall lobby glazing with warm interior tint & bright sky reflection
+    const gg = a.createLinearGradient(gx, glassTop, gx, glassTop + glassH);
+    gg.addColorStop(0, '#627c92');
+    gg.addColorStop(0.45, '#3b4e5e');
+    gg.addColorStop(1, '#26323e');
+    a.fillStyle = gg;
+    a.fillRect(gx, glassTop, gw, glassH);
+
+    // Recessed glass depth, ultra-smooth specular & sky reflection metalness
+    h.fillStyle = '#383838';
+    h.fillRect(gx, glassTop, gw, glassH);
+    r.fillStyle = '#202020';
+    r.fillRect(gx, glassTop, gw, glassH);
+    m.fillStyle = '#727272';
+    m.fillRect(gx, glassTop, gw, glassH);
+
+    // Subtle double glass entrance door & vertical transom mullions
+    const subCols = 3;
+    const subW = gw / subCols;
+    for (let sc = 1; sc < subCols; sc++) {
+      const mx = Math.round(gx + sc * subW);
+      a.fillStyle = '#3c4046';
+      a.fillRect(mx - 2, glassTop, 4, glassH);
+      h.fillStyle = '#969696';
+      h.fillRect(mx - 2, glassTop, 4, glassH);
+    }
+    const transY = glassTop + Math.round(glassH * 0.24);
+    a.fillStyle = '#3c4046';
+    a.fillRect(gx, transY, gw, 5);
+    h.fillStyle = '#969696';
+    h.fillRect(gx, transY, gw, 5);
+
+    // Warm welcoming lobby / retail interior glow at dusk & night
+    if (rnd() < 0.78) {
+      const eg = e.createLinearGradient(gx, glassTop, gx, glassTop + glassH);
+      eg.addColorStop(0, 'rgba(255,236,196,0.92)');
+      eg.addColorStop(0.35, 'rgba(255,208,136,0.78)');
+      eg.addColorStop(1, 'rgba(220,148,74,0.52)');
+      e.fillStyle = eg;
+      e.fillRect(gx + 4, glassTop + 4, gw - 8, glassH - 8);
+      // Re-mask mullions dark in emissive
+      e.fillStyle = '#000000';
+      e.fillRect(gx, transY, gw, 5);
+      for (let sc = 1; sc < subCols; sc++) {
+        e.fillRect(Math.round(gx + sc * subW) - 2, glassTop, 4, glassH);
+      }
+    }
+  }
+
+  const nc = heightToNormalCanvas(hc, 2.2);
+  // 1 tile = ~22m wide x ~4.5m tall ground floor storey
+  return makeSet(ac, null, rc, ec, aniso, 0.045, 0.22, nc, mc);
 }
 
 function buildContextFacade(aniso: number): PbrTextureSet {
   return buildCompoundFacade(aniso, {
-    wallBg: '#eef1f4',
-    spandrel: '#e2e6eb',
-    windowFill: '#c7d2dc',
-    frameAccent: '#9aa6b4',
+    wallBg: '#eaecef',
+    spandrel: '#dce1e7',
+    windowTop: '#8aa4ba',
+    windowBot: '#536c82',
+    frameAccent: '#6d7a88',
     floors: 8,
     cols: 8,
     ribbon: false,
-    litChance: 0.34,
+    metalSpandrel: false,
+    litChance: 0.36,
     warmRatio: 0.85,
     seed: 1414,
   });
@@ -1340,94 +1906,108 @@ function buildContextFacade(aniso: number): PbrTextureSet {
 
 function buildAllCompoundFacades(aniso: number): Record<CompoundStyleId, PbrTextureSet> {
   return {
-    // 0. 浅瓷板式高层住宅 (Bright porcelain white + cool slate balcony glass)
+    // 0. 浅瓷板式高层住宅 (Refined porcelain off-white + reflective Low-E balcony glazing)
     res_slab: buildCompoundFacade(aniso, {
-      wallBg: '#f3f5f7',
-      spandrel: '#e4e8ee',
-      windowFill: '#9fb4c6',
-      frameAccent: '#708090',
+      wallBg: '#eceff2',
+      spandrel: '#dde2e8',
+      windowTop: '#8da7bd',
+      windowBot: '#526b80',
+      frameAccent: '#657484',
       floors: 8,
       cols: 6,
       ribbon: false,
-      litChance: 0.36,
+      metalSpandrel: false,
+      litChance: 0.38,
       warmRatio: 0.92,
       seed: 2001,
     }),
-    // 1. 暖香槟点式裙房塔楼 (Warm champagne travertine + dark bronze mullions)
+    // 1. 暖香槟点式裙房塔楼 (Warm champagne travertine + bronze anodized mullions)
     res_point: buildCompoundFacade(aniso, {
-      wallBg: '#ebe4d6',
-      spandrel: '#ddd3c0',
-      windowFill: '#7f93a4',
-      frameAccent: '#5e5042',
+      wallBg: '#e5ddd0',
+      spandrel: '#d6ccb9',
+      windowTop: '#7e97ab',
+      windowBot: '#475d70',
+      frameAccent: '#5d5044',
       floors: 8,
       cols: 6,
       ribbon: false,
-      litChance: 0.38,
+      metalSpandrel: false,
+      litChance: 0.40,
       warmRatio: 0.90,
       seed: 2002,
     }),
-    // 2. 退台花园洋房 (Warm cream stone + muted bronze-terracotta accents)
+    // 2. 退台花园洋房 (Warm cream stone + muted bronze-sandstone belt courses)
     res_garden: buildCompoundFacade(aniso, {
-      wallBg: '#efe9de',
-      spandrel: '#d6c6b2',
-      windowFill: '#8ba0ad',
-      frameAccent: '#786250',
+      wallBg: '#e9e2d6',
+      spandrel: '#d2c3af',
+      windowTop: '#849cac',
+      windowBot: '#4c6272',
+      frameAccent: '#705d4c',
       floors: 7,
       cols: 6,
       ribbon: false,
-      litChance: 0.34,
+      metalSpandrel: false,
+      litChance: 0.36,
       warmRatio: 0.94,
       seed: 2003,
     }),
-    // 3. 浅蓝灰现代科创办公园区 (Crisp horizontal ribbon glass + pearl aluminum bands)
+    // 3. 浅蓝灰现代科创办公园区 (Crisp horizontal Low-E ribbon glass + satin aluminum spandrels)
     tech_ribbon: buildCompoundFacade(aniso, {
-      wallBg: '#e4ebf0',
-      spandrel: '#eef3f7',
-      windowFill: '#648aa6',
-      frameAccent: '#486278',
+      wallBg: '#dfe6ec',
+      spandrel: '#e8eef3',
+      windowTop: '#6b94b4',
+      windowBot: '#395a76',
+      frameAccent: '#465e74',
       floors: 7,
       cols: 10,
       ribbon: true,
-      litChance: 0.42,
+      metalSpandrel: true,
+      litChance: 0.44,
       warmRatio: 0.42,
       seed: 2004,
     }),
-    // 4. 银灰退台独栋总部园区 (Brushed cool-silver aluminum + sleek dark ribbon glass)
+    // 4. 银灰退台独栋总部园区 (Brushed cool-silver aluminum + deep reflective ribbon curtain wall)
     tech_stepped: buildCompoundFacade(aniso, {
-      wallBg: '#dce2e8',
-      spandrel: '#cbd4de',
-      windowFill: '#56748e',
-      frameAccent: '#364454',
+      wallBg: '#d6dde4',
+      spandrel: '#c6d0da',
+      windowTop: '#6084a2',
+      windowBot: '#314c66',
+      frameAccent: '#3c4d5e',
       floors: 7,
       cols: 8,
       ribbon: true,
-      litChance: 0.40,
+      metalSpandrel: true,
+      litChance: 0.42,
       warmRatio: 0.48,
       seed: 2005,
     }),
-    // 5. 浅砂岩院落式科研院所 (Refined pale warm sandstone + vertical colonnade windows)
+    // 5. 浅砂岩院落式科研院所 (Refined pale warm sandstone + rhythmic colonnade windows)
     research_courtyard: buildCompoundFacade(aniso, {
-      wallBg: '#e8e2d8',
-      spandrel: '#dad2c4',
-      windowFill: '#758a9c',
-      frameAccent: '#585c62',
+      wallBg: '#e2dcd1',
+      spandrel: '#d3cab9',
+      windowTop: '#7892a6',
+      windowBot: '#455b6d',
+      frameAccent: '#565c64',
       floors: 7,
       cols: 10,
       ribbon: false,
-      litChance: 0.30,
-      warmRatio: 0.60,
+      metalSpandrel: false,
+      litChance: 0.34,
+      warmRatio: 0.58,
       seed: 2006,
     }),
-    // 6. 川西现代暖陶土文教与医疗综合体 (Warm muted terracotta-cream masonry + rhythmic campus windows)
+    // 6. 川西现代暖陶土文教与医疗综合体 (Warm muted terracotta-cream masonry + campus windows)
     civic_terracotta: buildCompoundFacade(aniso, {
-      wallBg: '#e6d6c4',
-      spandrel: '#d1b59a',
-      windowFill: '#7c909e',
-      frameAccent: '#6b4f3d',
+      wallBg: '#e0cfc0',
+      spandrel: '#cbb098',
+      windowTop: '#7c94a4',
+      windowBot: '#495f6e',
+      frameAccent: '#695140',
       floors: 6,
       cols: 8,
       ribbon: false,
-      litChance: 0.28,
+      metalSpandrel: false,
+      litChance: 0.30,
       warmRatio: 0.85,
       seed: 2007,
     }),
@@ -1709,6 +2289,12 @@ export function createArchitecturalTextureLibrary(
     roadStreet: buildRoadAsphaltRibbon(aniso, false, 1502),
     roadCompoundAsphalt: buildCompoundAsphalt(aniso),
     plazaPaver: buildPlazaPaver(aniso),
+    roofGravel: buildRoofGravel(aniso),
+    roofWarm: buildRoofWarm(aniso),
+    roofMetal: buildRoofMetal(aniso),
+    roofTerra: buildRoofTerra(aniso),
+    roofEquip: buildRoofEquip(aniso),
+    podiumBase: buildPodiumBase(aniso),
     contextFacade: buildContextFacade(aniso),
     compoundFacades: buildAllCompoundFacades(aniso),
     dispose() {
@@ -1734,6 +2320,12 @@ export function createArchitecturalTextureLibrary(
       this.roadStreet.dispose();
       this.roadCompoundAsphalt.dispose();
       this.plazaPaver.dispose();
+      this.roofGravel.dispose();
+      this.roofWarm.dispose();
+      this.roofMetal.dispose();
+      this.roofTerra.dispose();
+      this.roofEquip.dispose();
+      this.podiumBase.dispose();
       this.contextFacade.dispose();
       for (const s of Object.values(this.compoundFacades)) s.dispose();
     },

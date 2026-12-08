@@ -1,5 +1,5 @@
 import type maplibregl from 'maplibre-gl';
-import type { BasemapMode } from '../geo/types';
+import type { BasemapMode, SolarState } from '../geo/types';
 
 const OPENFREEMAP_POSITRON = 'https://tiles.openfreemap.org/styles/positron';
 const OPENFREEMAP_DARK = 'https://tiles.openfreemap.org/styles/dark';
@@ -218,4 +218,140 @@ export function enhanceBasemapLayers(
     );
   }
   void exclusions;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function mixHex(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+  const k = clamp01(t);
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+}
+
+function toHexColor([r, g, b]: [number, number, number]): string {
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+let lastBasemapTintKey = '';
+
+/**
+ * Dynamically harmonizes OpenFreeMap Positron land, building & water colors with Chengdu's live solar phase
+ * (warm sunlit limestone during Golden Hour, cool twilight slate during Blue Hour, deep midnight at Night)
+ * so foreground basemap tiles never clash as stark paper-white against the 3D scene.
+ */
+export function syncBasemapSolarTint(
+  map: maplibregl.Map,
+  mode: BasemapMode,
+  solar: SolarState,
+  force = false,
+): void {
+  if (mode !== 'positron') return;
+
+  let style: maplibregl.StyleSpecification | undefined;
+  try {
+    style = map.getStyle();
+  } catch {
+    return;
+  }
+  if (!style || !style.layers) return;
+
+  const key = `${solar.hours.toFixed(2)}|${mode}`;
+  if (!force && key === lastBasemapTintKey) return;
+  lastBasemapTintKey = key;
+
+  const goldenW = clamp01(1 - Math.abs(solar.altitudeDeg - 10) / 14) * (1 - solar.nightGlow);
+  const blueW =
+    smoothstep01(-9, -1, solar.altitudeDeg) * (1 - smoothstep01(1, 9, solar.altitudeDeg));
+  const nightW = smoothstep01(0.35, 0.9, solar.nightGlow);
+
+  // Rich continuous Positron tinting: crisp alabaster -> warm sunset sandstone -> deep twilight slate -> midnight navy
+  let bgRgb: [number, number, number] = [245, 246, 243];
+  bgRgb = mixHex(bgRgb, [232, 211, 186], goldenW * 0.95);
+  bgRgb = mixHex(bgRgb, [38, 51, 74], blueW * 0.95);
+  bgRgb = mixHex(bgRgb, [15, 23, 35], nightW);
+
+  let bldgRgb: [number, number, number] = [228, 231, 232];
+  bldgRgb = mixHex(bldgRgb, [215, 194, 172], goldenW * 0.92);
+  bldgRgb = mixHex(bldgRgb, [32, 44, 65], blueW * 0.95);
+  bldgRgb = mixHex(bldgRgb, [24, 34, 46], nightW);
+
+  let roadRgb: [number, number, number] = [255, 255, 255];
+  roadRgb = mixHex(roadRgb, [242, 224, 200], goldenW * 0.9);
+  roadRgb = mixHex(roadRgb, [56, 72, 98], blueW * 0.95);
+  roadRgb = mixHex(roadRgb, [30, 42, 58], nightW);
+
+  let waterRgb: [number, number, number] = [31, 80, 99];
+  waterRgb = mixHex(waterRgb, [48, 80, 92], goldenW * 0.85);
+  waterRgb = mixHex(waterRgb, [18, 36, 56], blueW * 0.95);
+  waterRgb = mixHex(waterRgb, [11, 28, 40], nightW);
+
+  let farExtrusionRgb: [number, number, number] = [225, 229, 231];
+  farExtrusionRgb = mixHex(farExtrusionRgb, [212, 188, 165], goldenW * 0.9);
+  farExtrusionRgb = mixHex(farExtrusionRgb, [42, 54, 76], blueW * 0.95);
+  farExtrusionRgb = mixHex(farExtrusionRgb, [29, 39, 52], nightW);
+
+  const bgHex = toHexColor(bgRgb);
+  const bldgHex = toHexColor(bldgRgb);
+  const roadHex = toHexColor(roadRgb);
+  const waterHex = toHexColor(waterRgb);
+  const farHex = toHexColor(farExtrusionRgb);
+  const twilightAmt = Math.max(blueW, nightW);
+
+  for (const layer of style.layers) {
+    const id = layer.id.toLowerCase();
+    const srcLayer = 'source-layer' in layer ? String(layer['source-layer'] || '').toLowerCase() : '';
+    try {
+      if (layer.type === 'background') {
+        map.setPaintProperty(layer.id, 'background-color', bgHex);
+      } else if (layer.type === 'fill') {
+        if (srcLayer === 'water' || id === 'water' || id.startsWith('water_')) {
+          map.setPaintProperty(layer.id, 'fill-color', waterHex);
+        } else if (id === 'building' || srcLayer === 'building') {
+          map.setPaintProperty(layer.id, 'fill-color', bldgHex);
+        } else if (
+          srcLayer === 'park' ||
+          srcLayer === 'landcover' ||
+          id.includes('park') ||
+          id.includes('grass') ||
+          id.includes('wood') ||
+          id.includes('forest') ||
+          id.includes('meadow')
+        ) {
+          // Soften bright daytime stipple green polygons during twilight/night so they blend into slate ground
+          map.setPaintProperty(layer.id, 'fill-opacity', Math.max(0.18, 0.85 * (1 - twilightAmt * 0.78)));
+        } else {
+          map.setPaintProperty(layer.id, 'fill-color', bgHex);
+        }
+      } else if (layer.type === 'line') {
+        if (srcLayer === 'waterway' || id.includes('waterway') || id.includes('river')) {
+          map.setPaintProperty(layer.id, 'line-color', waterHex);
+        } else if (
+          srcLayer === 'transportation' ||
+          id.includes('road') ||
+          id.includes('highway') ||
+          id.includes('tunnel') ||
+          id.includes('bridge') ||
+          id.includes('street') ||
+          id.includes('motorway')
+        ) {
+          map.setPaintProperty(layer.id, 'line-color', roadHex);
+        }
+      } else if (layer.type === 'fill-extrusion' && id === 'far-osm-buildings-3d') {
+        map.setPaintProperty(layer.id, 'fill-extrusion-color', farHex);
+      } else if (layer.type === 'symbol') {
+        if (!id.includes('poi') && !id.includes('housenumber') && !id.includes('shield')) {
+          map.setPaintProperty(layer.id, 'text-opacity', twilightAmt > 0.35 ? 0.38 : 0.52);
+        }
+      }
+    } catch {
+      // Ignore layers whose paint spec does not accept a property
+    }
+  }
 }

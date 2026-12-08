@@ -11,6 +11,7 @@ import { WATER_LEVEL_Y } from './water';
 
 export interface WaterfrontParkSystem {
   group: THREE.Group;
+  setGroundTurfVisible: (visible: boolean) => void;
   updateTheme: (solar: SolarState, basemap: BasemapMode) => void;
   updateAnimation: (timeSec: number) => void;
   dispose: () => void;
@@ -550,7 +551,23 @@ export function createWaterfrontPark(
       turfGroup.add(mesh);
     }
   }
-  for (const extraPoly of park.extraParkTurfs) {
+  // Seamless manicured park lawn covering the Unicorn Island 1/2/3号馆 core campus plot
+  // bounded cleanly inside 湖畔路东段, north riverfront road, eastern expressway & southern block line
+  const unicornCoreLawnXZ: [number, number][] = [
+    [1330, -153],
+    [1432, -162],
+    [1498, -177],
+    [1568, -179],
+    [1578, -40],
+    [1587, 125],
+    [1594, 278],
+    [1353, 278],
+    [1348, 195],
+    [1338, 0],
+    [1330, -153],
+  ];
+
+  for (const extraPoly of [...park.extraParkTurfs, unicornCoreLawnXZ]) {
     const g = buildFlatPolygonGeo(extraPoly, null, 0.045, 1.0);
     if (g) {
       disposables.push(g);
@@ -1252,15 +1269,21 @@ export function createWaterfrontPark(
   const sunsetTint = new THREE.Color(0xffdec2);
   const nightTint = new THREE.Color(0x465868);
 
+  let baseTurfVisible = true;
+
   return {
     group,
+    setGroundTurfVisible(visible: boolean) {
+      turfGroup.visible = visible && baseTurfVisible;
+    },
     updateAnimation,
     updateTheme(solar: SolarState, basemap: BasemapMode) {
       const g = solar.nightGlow;
       const isDark = basemap === 'dark' || solar.isDarkTheme;
       const goldenW = Math.max(0, 1 - Math.abs(solar.altitudeDeg - 10) / 16) * (1 - g);
 
-      turfGroup.visible = basemap !== 'satellite';
+      baseTurfVisible = basemap !== 'satellite';
+      turfGroup.visible = baseTurfVisible;
       parkTurf.updateTheme(solar, basemap);
 
       stoneTrailMat.color.setHex(basemap === 'dark' ? 0x333e4c : isDark ? 0x6a717a : 0xdcd6c4);

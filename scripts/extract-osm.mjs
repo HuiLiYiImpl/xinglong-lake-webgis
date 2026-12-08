@@ -556,7 +556,7 @@ for (const w of ways.values()) {
   if (!w.tags || !w.tags.waterway) continue;
   const ww = w.tags.waterway;
   if (ww !== 'river' && ww !== 'stream' && ww !== 'canal') continue;
-  const halfW = ww === 'river' ? 16.0 : 7.0;
+  const halfW = ww === 'river' ? 36.0 : 9.0;
   const pts = w.nodes.map((id) => nodes.get(id)).filter(Boolean).map(lngLatToXZ);
   for (let i = 0; i < pts.length - 1; i++) {
     const [ax, az] = pts[i];
@@ -618,7 +618,7 @@ function isInAnyWater(x, z, shoreMargin = 3.2) {
   return false;
 }
 
-// Real OSM Park & Greenbelt Polygons (used for woodland planting; only named scenic mountain park blocks urban infill!)
+// Real OSM Park, Greenbelt, Wetland & Farmland Polygons (protected from synthetic urban infill!)
 const parkPolys = [];
 const protectedParkPolys = [];
 for (const w of ways.values()) {
@@ -632,24 +632,52 @@ for (const w of ways.values()) {
     w.tags.landuse === 'recreation_ground' ||
     w.tags.natural === 'wood' ||
     w.tags.natural === 'scrub';
-  if (!isPark) continue;
+  const isProtectedOpenLand =
+    w.id === 836845520 ||
+    w.id === 571260765 ||
+    w.tags.leisure === 'park' ||
+    w.tags.natural === 'wood' ||
+    w.tags.natural === 'wetland' ||
+    w.tags.natural === 'scrub' ||
+    w.tags.landuse === 'forest' ||
+    w.tags.landuse === 'meadow' ||
+    w.tags.landuse === 'farmland' ||
+    w.tags.landuse === 'orchard' ||
+    w.tags.landuse === 'recreation_ground' ||
+    /山地公园/.test(w.tags.name || '');
+  if (!isPark && !isProtectedOpenLand) continue;
   const pts = w.nodes.map((id) => nodes.get(id)).filter(Boolean).map(lngLatToXZ);
   if (pts.length >= 4) {
     const entry = { id: w.id, name: w.tags.name || '', pts, bbox: ringAABB(pts) };
-    parkPolys.push(entry);
-    // Protect exact Xinglong Lake Wetland Park inner ring (way 836845520 = lake + 10 islands + lakeside greenbelt inside 湖畔路)
-    // and Tianfu Science City Mountain Park (way 571260765)!
-    if (w.id === 836845520 || w.id === 571260765 || /山地公园/.test(entry.name)) {
+    if (isPark) parkPolys.push(entry);
+    if (isProtectedOpenLand) {
       protectedParkPolys.push(entry);
     }
   }
 }
 for (const rel of rels.values()) {
-  if (!rel.tags || (rel.tags.leisure !== 'park' && rel.tags.natural !== 'wood' && rel.tags.landuse !== 'forest')) continue;
+  if (!rel.tags) continue;
+  const isParkRel =
+    rel.tags.leisure === 'park' ||
+    rel.tags.natural === 'wood' ||
+    rel.tags.landuse === 'forest';
+  const isProtectedRel =
+    isParkRel ||
+    rel.tags.natural === 'wetland' ||
+    rel.tags.natural === 'scrub' ||
+    rel.tags.landuse === 'meadow' ||
+    rel.tags.landuse === 'farmland' ||
+    rel.tags.landuse === 'orchard' ||
+    rel.tags.landuse === 'recreation_ground';
+  if (!isProtectedRel) continue;
   const outWayIds = rel.members.filter((m) => m.type === 'way' && m.role !== 'inner').map((m) => m.ref);
   for (const r of stitchWays(outWayIds)) {
     const xz = r.map(lngLatToXZ);
-    if (xz.length >= 4) parkPolys.push({ id: rel.id, name: rel.tags.name || '', pts: xz, bbox: ringAABB(xz) });
+    if (xz.length >= 4) {
+      const entry = { id: rel.id, name: rel.tags.name || '', pts: xz, bbox: ringAABB(xz) };
+      if (isParkRel) parkPolys.push(entry);
+      protectedParkPolys.push(entry);
+    }
   }
 }
 function isInProtectedPark(x, z) {
@@ -705,11 +733,15 @@ function indexRoadSegment(ax, az, bx, bz, halfRoadW) {
 
 for (const w of ways.values()) {
   if (!w.tags || !TREE_HIGHWAYS.has(w.tags.highway)) continue;
-  if (w.tags.bridge === 'yes' || w.tags.tunnel === 'yes') continue;
+  if (w.tags.tunnel === 'yes') continue;
+  const isBridge = w.tags.bridge === 'yes';
   const pts = w.nodes.map((id) => nodes.get(id)).filter(Boolean).map(lngLatToXZ);
   if (pts.length < 2) continue;
   if (pts.every(([x, z]) => Math.abs(x) > 2700 || Math.abs(z) > 2050)) continue;
-  roadWays.push({ highway: w.tags.highway, pts });
+  // Do not plant roadside avenue trees along bridges, but DO index bridge decks into road collision grids!
+  if (!isBridge) {
+    roadWays.push({ highway: w.tags.highway, pts });
+  }
 
   const isMajor = [
     'trunk',
@@ -735,7 +767,9 @@ for (const w of ways.values()) {
   for (let i = 0; i < pts.length - 1; i++) {
     indexRoadSegment(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], halfRoadW);
     indexSegIntoGrid(publicRoadGrid, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], halfRoadW);
-    publicRoadSegs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
+    if (!isBridge) {
+      publicRoadSegs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
+    }
   }
 }
 
@@ -766,9 +800,6 @@ const allowedKinds = new Set([
   'commercial',
   'residential',
   'industrial',
-  'construction',
-  'brownfield',
-  'greenfield',
   'governmental',
   'institutional',
   'retail',
@@ -2910,8 +2941,8 @@ for (let i = 0; i < lakeOuterXZ.length - 1; i++) {
 for (const poly of parkPolys) {
   const { minx, maxx, minz, maxz } = poly.bbox;
   const step = 15.0;
-  for (let gx = Math.max(-2400, minx + 4); gx <= Math.min(2400, maxx - 4); gx += step) {
-    for (let gz = Math.max(-1800, minz + 4); gz <= Math.min(1800, maxz - 4); gz += step) {
+  for (let gx = Math.max(-2580, minx + 4); gx <= Math.min(2580, maxx - 4); gx += step) {
+    for (let gz = Math.max(-1900, minz + 4); gz <= Math.min(1900, maxz - 4); gz += step) {
       const tx = gx + (vegRnd() - 0.5) * 9.5;
       const tz = gz + (vegRnd() - 0.5) * 9.5;
       if (!pointInRingXZ(tx, tz, poly.pts)) continue;
@@ -2950,7 +2981,7 @@ for (let gx = Math.max(-2200, lakeOuterBBox.minx - 165); gx <= Math.min(2200, la
 for (const parcel of parcelEntries) {
   const ringXZ = parcel.ringXZ;
   const { minx, maxx, minz, maxz } = ringAABB(ringXZ);
-  if (Math.abs((minx + maxx) * 0.5) > 2400 || Math.abs((minz + maxz) * 0.5) > 1800) continue;
+  if (Math.abs((minx + maxx) * 0.5) > 2580 || Math.abs((minz + maxz) * 0.5) > 1900) continue;
 
   // Perimeter tree & hedge ring hugging 4.5 m inside the compound fence!
   for (let i = 0; i < ringXZ.length - 1; i++) {
