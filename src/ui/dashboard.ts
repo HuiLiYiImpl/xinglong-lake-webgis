@@ -104,8 +104,44 @@ export function createDroneDashboard(
   let lastTrackingId: string | null = null;
   let lastAlertSig = '';
   let lastDetailKey = '';
+  let lastMidKey = '';
+  let lastDanger: boolean | null = null;
+  let lastCritDanger: boolean | null = null;
+  let lastTodayFlights = -1;
 
-  // ==================== 1. Sculpted Centered Top Header Bar ====================
+  interface FleetRowRefs {
+    btn: HTMLButtonElement;
+    midEl: HTMLSpanElement;
+    batBar: HTMLElement;
+    stateEl: HTMLSpanElement;
+    lastMid: string;
+    lastBat: number;
+    lastState: DroneFlightState | null;
+    lastSel: boolean;
+  }
+  const fleetRowPool = new Map<string, FleetRowRefs>();
+
+  interface TelemetryRefs {
+    droneId: string;
+    stateEl: HTMLSpanElement;
+    coordsEl: HTMLDivElement;
+    needleEl: SVGGElement | null;
+    altEl: HTMLElement;
+    speedEl: HTMLElement;
+    batEl: HTMLElement;
+    hdgEl: HTMLElement;
+    sigEl: HTMLElement;
+    progEl: HTMLElement;
+    trackBtn: HTMLButtonElement;
+    rthBtn: HTMLButtonElement;
+    lastState: DroneFlightState | null;
+    lastRot: number;
+    lastTrack: boolean;
+    lastCanRth: boolean;
+  }
+  let telRefs: TelemetryRefs | null = null;
+
+  // ==================== 1. Sculpted Full-Width Command Header Bar ====================
   const dt0 = formatFullDateTime();
   const header = document.createElement('header');
   header.className = 'uav-header';
@@ -116,15 +152,48 @@ export function createDroneDashboard(
       <span class="hd-badge" data-role="hd-status">空域常态运行</span>
     </div>
     <div class="uav-crest">
-      <svg class="crest-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <circle cx="12" cy="12" r="9.5" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.32"/>
-        <path d="M5.5 14.5C8 9.2 12.2 7.2 18.5 8.2C15.8 11.4 12.2 13.8 5.5 14.5Z" fill="currentColor"/>
-        <circle cx="15.5" cy="15.5" r="2.1" fill="currentColor" fill-opacity="0.72"/>
+      <div class="crest-blur" aria-hidden="true"></div>
+      <svg class="crest-svg" viewBox="0 0 680 58" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="hdHullFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--hd-fill-top)"/>
+            <stop offset="100%" stop-color="var(--hd-fill-bot)"/>
+          </linearGradient>
+          <linearGradient id="hdAccentLine" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="var(--hd-line-edge)" stop-opacity="0.35"/>
+            <stop offset="18%" stop-color="var(--hd-accent)" stop-opacity="0.72"/>
+            <stop offset="50%" stop-color="var(--hd-accent)" stop-opacity="0.95"/>
+            <stop offset="82%" stop-color="var(--hd-accent)" stop-opacity="0.72"/>
+            <stop offset="100%" stop-color="var(--hd-line-edge)" stop-opacity="0.35"/>
+          </linearGradient>
+          <linearGradient id="hdCrown" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="var(--hd-accent)" stop-opacity="0"/>
+            <stop offset="50%" stop-color="var(--hd-accent)" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="var(--hd-accent)" stop-opacity="0"/>
+          </linearGradient>
+          <linearGradient id="hdInnerStroke" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--hd-accent)" stop-opacity="0.16"/>
+            <stop offset="100%" stop-color="var(--hd-accent)" stop-opacity="0.72"/>
+          </linearGradient>
+        </defs>
+        <path class="crest-hull" d="M 0,0 L 680,0 L 680,35.5 L 650,35.5 C 620,35.5 604,40.5 584,47.5 L 566,53 C 556,55.5 546,56 534,56 L 146,56 C 134,56 124,55.5 114,53 L 96,47.5 C 76,40.5 60,35.5 30,35.5 L 0,35.5 Z" fill="url(#hdHullFill)"/>
+        <rect x="130" y="0" width="420" height="3.5" fill="url(#hdCrown)"/>
+        <line x1="0" y1="2.5" x2="680" y2="2.5" stroke="var(--hd-line-edge)" stroke-width="0.9" stroke-opacity="0.55"/>
+        <path d="M 74,0 L 116,47.5 M 606,0 L 564,47.5" fill="none" stroke="var(--hd-line-edge)" stroke-width="1" stroke-opacity="0.55"/>
+        <path d="M 96,0 L 136,47 C 141,52 147,53.5 155,53.5 L 525,53.5 C 533,53.5 539,52 544,47 L 584,0" fill="none" stroke="url(#hdInnerStroke)" stroke-width="1.35"/>
+        <path d="M 111,35 L 125,50.5 M 569,35 L 555,50.5" fill="none" stroke="var(--hd-accent)" stroke-width="2.4" stroke-linecap="round" stroke-opacity="0.72"/>
+        <g class="crest-bars" fill="var(--hd-accent)">
+          <polygon points="44,10 80,10 83.5,13.5 47.5,13.5" fill-opacity="0.88"/>
+          <polygon points="53,18 86,18 89.5,21.5 56.5,21.5" fill-opacity="0.54"/>
+          <polygon points="62,26 92,26 95.5,29.5 65.5,29.5" fill-opacity="0.28"/>
+          <polygon points="636,10 600,10 596.5,13.5 632.5,13.5" fill-opacity="0.88"/>
+          <polygon points="627,18 594,18 590.5,21.5 623.5,21.5" fill-opacity="0.54"/>
+          <polygon points="618,26 588,26 584.5,29.5 614.5,29.5" fill-opacity="0.28"/>
+        </g>
+        <path d="M 0,35.5 L 30,35.5 C 60,35.5 76,40.5 96,47.5 L 114,53 C 124,55.5 134,56 146,56 L 534,56 C 546,56 556,55.5 566,53 L 584,47.5 C 604,40.5 620,35.5 650,35.5 L 680,35.5" fill="none" stroke="url(#hdAccentLine)" stroke-width="1.4"/>
+        <polygon class="crest-notch" points="254,56 262,52.5 418,52.5 426,56" fill="var(--hd-accent)" fill-opacity="0.82"/>
       </svg>
-      <div class="crest-copy">
-        <h1 class="crest-title">兴隆湖低空飞行综合监管服务平台</h1>
-        <span class="crest-sub">XINGLONG LAKE LOW-ALTITUDE UTM COMMAND</span>
-      </div>
+      <h1 class="crest-title">兴隆湖低空飞行综合监管服务平台</h1>
     </div>
     <div class="hd-wing hd-right">
       <span class="hd-datetime" data-role="hd-dt">${dt0.date}<em>${dt0.week}</em><b>${dt0.time}</b></span>
@@ -580,8 +649,10 @@ export function createDroneDashboard(
   }
 
   function renderRightMid(snap: DroneSimulationSnapshot): void {
-    const activeDrones = snap.drones.filter((d) => d.active);
     if (rightMidTab === 'rank') {
+      if (lastMidKey === 'rank') return;
+      lastMidKey = 'rank';
+      fleetRowPool.clear();
       midBadge.textContent = '5 单位 · 63 任务';
       midBody.innerHTML = `<div class="rank-list">${UNIT_TASK_RANKING.map(
         (u) => `<div class="rank-row">
@@ -599,6 +670,10 @@ export function createDroneDashboard(
 
     if (rightMidTab === 'todo') {
       const pendingAlerts = snap.activeAlertCount;
+      const key = `todo:${pendingAlerts}`;
+      if (lastMidKey === key) return;
+      lastMidKey = key;
+      fleetRowPool.clear();
       midBadge.textContent = `${2 + pendingAlerts} 条待办`;
       midBody.innerHTML = `<div class="todo-grid">
         <button type="button" class="todo-cell" data-todo-focus="unicorn">
@@ -621,26 +696,61 @@ export function createDroneDashboard(
       return;
     }
 
-    midBadge.textContent = `${activeDrones.length} 在线`;
-    const prevScroll = midBody.scrollTop;
-    midBody.innerHTML = activeDrones
-      .map((d) => {
+    const activeDrones = snap.drones.filter((d) => d.active);
+    const idsKey = `fleet:${activeDrones.map((d) => d.id).join(',')}`;
+    if (lastMidKey !== idsKey) {
+      lastMidKey = idsKey;
+      fleetRowPool.clear();
+      midBadge.textContent = `${activeDrones.length} 在线`;
+      const frag = document.createDocumentFragment();
+      for (const d of activeDrones) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `fleet-row${d.missionKind === 'rogue' ? ' is-rogue' : ''}`;
+        btn.dataset.droneId = d.id;
+        btn.innerHTML = `<span class="fr-left"><i class="fi-dot" style="background:${d.colorHex}"></i><strong class="fr-code">${d.callsign}</strong><span class="fr-tag">${MISSION_TAG[d.missionKind]}</span></span><span class="fr-mid"></span><span class="fr-bat"><i></i></span><span class="fi-state"></span>`;
+        const refs: FleetRowRefs = {
+          btn,
+          midEl: btn.querySelector('.fr-mid') as HTMLSpanElement,
+          batBar: btn.querySelector('.fr-bat i') as HTMLElement,
+          stateEl: btn.querySelector('.fi-state') as HTMLSpanElement,
+          lastMid: '',
+          lastBat: -1,
+          lastState: null,
+          lastSel: false,
+        };
+        fleetRowPool.set(d.id, refs);
+        frag.appendChild(btn);
+      }
+      midBody.replaceChildren(frag);
+    }
+
+    // Incremental in-place patching (zero innerHTML rebuild or scrollTop forced layout!)
+    for (const d of activeDrones) {
+      const refs = fleetRowPool.get(d.id);
+      if (!refs) continue;
+      const isSel = d.id === snap.selectedDroneId;
+      if (isSel !== refs.lastSel) {
+        refs.btn.classList.toggle('is-selected', isSel);
+        refs.lastSel = isSel;
+      }
+      const midText = `${Math.round(d.y)}m · ${d.speedMps.toFixed(1)}m/s`;
+      if (midText !== refs.lastMid) {
+        refs.midEl.textContent = midText;
+        refs.lastMid = midText;
+      }
+      const bat = Math.round(d.batteryPct);
+      if (bat !== refs.lastBat) {
+        refs.batBar.style.width = `${bat}%`;
+        refs.lastBat = bat;
+      }
+      if (d.state !== refs.lastState) {
         const st = STATE_META[d.state];
-        const sel = d.id === snap.selectedDroneId ? ' is-selected' : '';
-        const rogue = d.missionKind === 'rogue' ? ' is-rogue' : '';
-        return `<button type="button" class="fleet-row${sel}${rogue}" data-drone-id="${d.id}">
-          <span class="fr-left">
-            <i class="fi-dot" style="background:${d.colorHex}"></i>
-            <strong class="fr-code">${d.callsign}</strong>
-            <span class="fr-tag">${MISSION_TAG[d.missionKind]}</span>
-          </span>
-          <span class="fr-mid">${Math.round(d.y)}m · ${d.speedMps.toFixed(1)}m/s</span>
-          <span class="fr-bat"><i style="width:${Math.round(d.batteryPct)}%"></i></span>
-          <span class="fi-state tone-${st.tone}">${st.label}</span>
-        </button>`;
-      })
-      .join('');
-    midBody.scrollTop = prevScroll;
+        refs.stateEl.className = `fi-state tone-${st.tone}`;
+        refs.stateEl.textContent = st.label;
+        refs.lastState = d.state;
+      }
+    }
   }
 
   function renderFlightOrTelemetry(
@@ -655,41 +765,94 @@ export function createDroneDashboard(
       const st = STATE_META[sel.state];
       const isTracking = trackingId === sel.id;
       const canRth = !sel.id.startsWith('unk') && sel.state !== 'rth' && sel.state !== 'charging';
-      bottomTitle.innerHTML = `<i class="hd-bar"></i>${sel.callsign} 单机遥测`;
-      bottomHeadRight.innerHTML = `<button type="button" class="detail-back-btn" data-role="detail-close">返回态势</button>`;
-      bottomHeadRight.querySelector('[data-role="detail-close"]')?.addEventListener('click', () => {
-        callbacks.onSelectDrone(null, false);
-      });
-      lastDetailKey = `sel:${sel.id}`;
+      const detailKey = `sel:${sel.id}`;
 
-      bottomBody.innerHTML = `
-        <div class="tel-compact-top">
-          <div class="tel-id-block">
-            <div class="tel-badges">
-              <span class="fr-tag">${MISSION_TAG[sel.missionKind]}</span>
-              <span class="fi-state tone-${st.tone}">${st.label}</span>
+      if (lastDetailKey !== detailKey || !telRefs || telRefs.droneId !== sel.id) {
+        lastDetailKey = detailKey;
+        bottomTitle.innerHTML = `<i class="hd-bar"></i>${sel.callsign} 单机遥测`;
+        bottomHeadRight.innerHTML = `<button type="button" class="detail-back-btn" data-role="detail-close">返回态势</button>`;
+        bottomHeadRight.querySelector('[data-role="detail-close"]')?.addEventListener('click', () => {
+          callbacks.onSelectDrone(null, false);
+        });
+
+        bottomBody.innerHTML = `
+          <div class="tel-compact-top">
+            <div class="tel-id-block">
+              <div class="tel-badges">
+                <span class="fr-tag">${MISSION_TAG[sel.missionKind]}</span>
+                <span class="fi-state tone-${st.tone}" data-tel="state">${st.label}</span>
+              </div>
+              <div class="tel-mission">${sel.missionLabel}</div>
+              <div class="tel-model" data-tel="coords"></div>
             </div>
-            <div class="tel-mission">${sel.missionLabel}</div>
-            <div class="tel-model">${sel.lng.toFixed(4)}°E · ${sel.lat.toFixed(4)}°N</div>
+            ${buildDetentCompassSvg(sel.headingDeg)}
           </div>
-          ${buildDetentCompassSvg(sel.headingDeg)}
-        </div>
-        <div class="tel-grid">
-          <div class="tel-cell"><span>高度</span><strong>${sel.y.toFixed(0)}m</strong></div>
-          <div class="tel-cell"><span>地速</span><strong>${sel.speedMps.toFixed(1)}m/s</strong></div>
-          <div class="tel-cell"><span>电量</span><strong>${Math.round(sel.batteryPct)}%</strong></div>
-          <div class="tel-cell"><span>航向</span><strong>${Math.round(sel.headingDeg)}°</strong></div>
-          <div class="tel-cell"><span>图传</span><strong>${sel.signalPct}%</strong></div>
-          <div class="tel-cell"><span>进度</span><strong>${Math.round(sel.progress * 100)}%</strong></div>
-        </div>
-        <div class="tel-actions">
-          <button type="button" class="tel-btn${isTracking ? ' is-active' : ''}" data-action="track" data-id="${sel.id}">${isTracking ? '追踪中' : '视角追踪'}</button>
-          <button type="button" class="tel-btn" data-action="focus" data-id="${sel.id}">定位</button>
-          <button type="button" class="tel-btn${canRth ? '' : ' is-disabled'}" data-action="rth" data-id="${sel.id}" ${canRth ? '' : 'disabled'}>一键返航</button>
-        </div>
-      `;
+          <div class="tel-grid">
+            <div class="tel-cell"><span>高度</span><strong data-tel="alt"></strong></div>
+            <div class="tel-cell"><span>地速</span><strong data-tel="speed"></strong></div>
+            <div class="tel-cell"><span>电量</span><strong data-tel="bat"></strong></div>
+            <div class="tel-cell"><span>航向</span><strong data-tel="hdg"></strong></div>
+            <div class="tel-cell"><span>图传</span><strong data-tel="sig"></strong></div>
+            <div class="tel-cell"><span>进度</span><strong data-tel="prog"></strong></div>
+          </div>
+          <div class="tel-actions">
+            <button type="button" class="tel-btn" data-action="track" data-id="${sel.id}"></button>
+            <button type="button" class="tel-btn" data-action="focus" data-id="${sel.id}">定位</button>
+            <button type="button" class="tel-btn" data-action="rth" data-id="${sel.id}">一键返航</button>
+          </div>
+        `;
+        telRefs = {
+          droneId: sel.id,
+          stateEl: bottomBody.querySelector('[data-tel="state"]') as HTMLSpanElement,
+          coordsEl: bottomBody.querySelector('[data-tel="coords"]') as HTMLDivElement,
+          needleEl: bottomBody.querySelector('.cmp-needle') as SVGGElement | null,
+          altEl: bottomBody.querySelector('[data-tel="alt"]') as HTMLElement,
+          speedEl: bottomBody.querySelector('[data-tel="speed"]') as HTMLElement,
+          batEl: bottomBody.querySelector('[data-tel="bat"]') as HTMLElement,
+          hdgEl: bottomBody.querySelector('[data-tel="hdg"]') as HTMLElement,
+          sigEl: bottomBody.querySelector('[data-tel="sig"]') as HTMLElement,
+          progEl: bottomBody.querySelector('[data-tel="prog"]') as HTMLElement,
+          trackBtn: bottomBody.querySelector('[data-action="track"]') as HTMLButtonElement,
+          rthBtn: bottomBody.querySelector('[data-action="rth"]') as HTMLButtonElement,
+          lastState: sel.state,
+          lastRot: Math.round(sel.headingDeg),
+          lastTrack: !isTracking,
+          lastCanRth: !canRth,
+        };
+      }
+
+      if (sel.state !== telRefs.lastState) {
+        telRefs.stateEl.className = `fi-state tone-${st.tone}`;
+        telRefs.stateEl.textContent = st.label;
+        telRefs.lastState = sel.state;
+      }
+      telRefs.coordsEl.textContent = `${sel.lng.toFixed(4)}°E · ${sel.lat.toFixed(4)}°N`;
+      const rot = Math.round(sel.headingDeg);
+      if (rot !== telRefs.lastRot && telRefs.needleEl) {
+        telRefs.needleEl.setAttribute('transform', `rotate(${rot} 28 28)`);
+        telRefs.lastRot = rot;
+      }
+      telRefs.altEl.textContent = `${sel.y.toFixed(0)}m`;
+      telRefs.speedEl.textContent = `${sel.speedMps.toFixed(1)}m/s`;
+      telRefs.batEl.textContent = `${Math.round(sel.batteryPct)}%`;
+      telRefs.hdgEl.textContent = `${rot}°`;
+      telRefs.sigEl.textContent = `${sel.signalPct}%`;
+      telRefs.progEl.textContent = `${Math.round(sel.progress * 100)}%`;
+
+      if (isTracking !== telRefs.lastTrack) {
+        telRefs.trackBtn.classList.toggle('is-active', isTracking);
+        telRefs.trackBtn.textContent = isTracking ? '追踪中' : '视角追踪';
+        telRefs.lastTrack = isTracking;
+      }
+      if (canRth !== telRefs.lastCanRth) {
+        telRefs.rthBtn.classList.toggle('is-disabled', !canRth);
+        telRefs.rthBtn.disabled = !canRth;
+        telRefs.lastCanRth = canRth;
+      }
       return;
     }
+
+    telRefs = null;
 
     const flyingCount = snap.drones.filter((d) => d.active && d.state !== 'charging').length;
     const chargingCount = snap.drones.filter((d) => d.active && d.state === 'charging').length;
@@ -743,10 +906,25 @@ export function createDroneDashboard(
     collapseBtn.textContent = collapsed ? '展开侧栏' : '收起侧栏';
   }
 
+  let lastClockDate = dt0.date;
+  let lastClockHm = dt0.hm;
+  const hdWeekEl = hdDt.querySelector('em') as HTMLElement | null;
+  const hdTimeEl = hdDt.querySelector('b') as HTMLElement | null;
+  const hdDateNode = hdDt.firstChild;
+
   const clockTimer = window.setInterval(() => {
+    if (document.hidden) return;
     const dt = formatFullDateTime();
-    hdDt.innerHTML = `${dt.date}<em>${dt.week}</em><b>${dt.time}</b>`;
-    wxTimeEl.textContent = `更新 ${dt.hm}`;
+    if (dt.date !== lastClockDate) {
+      lastClockDate = dt.date;
+      if (hdDateNode) hdDateNode.textContent = dt.date;
+      if (hdWeekEl) hdWeekEl.textContent = dt.week;
+    }
+    if (hdTimeEl) hdTimeEl.textContent = dt.time;
+    if (dt.hm !== lastClockHm) {
+      lastClockHm = dt.hm;
+      wxTimeEl.textContent = `更新 ${dt.hm}`;
+    }
   }, 1000);
 
   return {
@@ -758,19 +936,29 @@ export function createDroneDashboard(
         snapshot.rogueStatus === 'intruding' || snapshot.rogueStatus === 'intercepting';
       const criticalCount = snapshot.alerts.filter((a) => a.severity === 'critical').length;
 
-      hdSignal.className = `signal-dot ${isDanger ? 'is-danger' : 'is-ok'}`;
-      hdStatus.classList.toggle('is-danger', isDanger);
-      hdStatus.textContent = isDanger ? '一级预警 · 禁飞区入侵' : '空域常态运行';
+      if (isDanger !== lastDanger) {
+        lastDanger = isDanger;
+        hdSignal.className = `signal-dot ${isDanger ? 'is-danger' : 'is-ok'}`;
+        hdStatus.classList.toggle('is-danger', isDanger);
+        hdStatus.textContent = isDanger ? '一级预警 · 禁飞区入侵' : '空域常态运行';
+      }
 
       ribbonItems.get('flying')?.odo.setValue(String(snapshot.activeCount));
       ribbonItems.get('alerts')?.odo.setValue(String(snapshot.activeAlertCount));
       const critItem = ribbonItems.get('critical');
       if (critItem) {
         critItem.odo.setValue(String(criticalCount));
-        critItem.btn.classList.toggle('is-danger', criticalCount > 0);
+        const critDanger = criticalCount > 0;
+        if (critDanger !== lastCritDanger) {
+          lastCritDanger = critDanger;
+          critItem.btn.classList.toggle('is-danger', critDanger);
+        }
       }
 
-      todayFlightsEl.textContent = String(snapshot.todayFlights);
+      if (snapshot.todayFlights !== lastTodayFlights) {
+        lastTodayFlights = snapshot.todayFlights;
+        todayFlightsEl.textContent = String(snapshot.todayFlights);
+      }
       renderAlerts(snapshot.alerts, snapshot.rogueStatus);
       renderRightMid(snapshot);
       renderFlightOrTelemetry(snapshot, lastTrackingId);

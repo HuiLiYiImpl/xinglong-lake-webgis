@@ -8,8 +8,8 @@
 
 :root {
   --c-bg: #fafafa;
-  --c-surface: rgba(250, 250, 250, 0.84);
-  --c-surface-2: rgba(242, 242, 243, 0.90);
+  --c-surface: rgba(250, 250, 252, 0.92);
+  --c-surface-2: rgba(242, 242, 245, 0.95);
   --c-surface-hover: rgba(24, 24, 27, 0.06);
   --c-fg: #18181b;
   --c-fg-2: #45454b;
@@ -31,10 +31,10 @@
   --active-text: #fafafa;
   --sep-color: rgba(24, 24, 27, 0.11);
   --track-bg: rgba(24, 24, 27, 0.14);
-  --tag-bg: rgba(250, 250, 250, 0.86);
+  --tag-bg: rgba(252, 252, 253, 0.93);
   --tag-border: rgba(24, 24, 27, 0.11);
   --tag-text: #18181b;
-  --panel-bg: rgba(250, 250, 250, 0.84);
+  --panel-bg: rgba(250, 250, 252, 0.92);
   --panel-surface: rgba(24, 24, 27, 0.036);
   --panel-surface-hover: rgba(24, 24, 27, 0.068);
   --panel-border: rgba(24, 24, 27, 0.095);
@@ -52,8 +52,8 @@
 
 body.theme-dark {
   --c-bg: #0b0b0c;
-  --c-surface: rgba(14, 14, 16, 0.82);
-  --c-surface-2: rgba(24, 24, 27, 0.88);
+  --c-surface: rgba(14, 15, 19, 0.91);
+  --c-surface-2: rgba(24, 25, 30, 0.94);
   --c-surface-hover: rgba(250, 250, 250, 0.08);
   --c-fg: #fafafa;
   --c-fg-2: #c8c8cd;
@@ -71,10 +71,10 @@ body.theme-dark {
   --active-text: #0b0b0c;
   --sep-color: rgba(250, 250, 250, 0.11);
   --track-bg: rgba(250, 250, 250, 0.18);
-  --tag-bg: rgba(14, 14, 16, 0.82);
+  --tag-bg: rgba(14, 15, 19, 0.90);
   --tag-border: rgba(250, 250, 250, 0.14);
   --tag-text: #fafafa;
-  --panel-bg: rgba(14, 14, 16, 0.80);
+  --panel-bg: rgba(14, 15, 19, 0.91);
   --panel-surface: rgba(250, 250, 250, 0.042);
   --panel-surface-hover: rgba(250, 250, 250, 0.082);
   --panel-border: rgba(250, 250, 250, 0.095);
@@ -156,8 +156,6 @@ body.theme-dark .maplibregl-ctrl-attrib a {
   font-weight: 500;
   letter-spacing: 0.02em;
   white-space: nowrap;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.10);
   pointer-events: auto;
   cursor: pointer;
@@ -205,8 +203,8 @@ body.theme-dark .maplibregl-ctrl-attrib a {
   border: 1px solid var(--dock-border);
   background: var(--dock-bg);
   box-shadow: var(--dock-shadow);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   color: var(--text-main);
   user-select: none;
   -webkit-user-select: none;
@@ -369,8 +367,6 @@ body.theme-dark .maplibregl-ctrl-attrib a {
   border: 1px solid var(--dock-border);
   background: var(--dock-bg);
   box-shadow: var(--dock-shadow);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -388,6 +384,8 @@ body.theme-dark .maplibregl-ctrl-attrib a {
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0) scale(1);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .atmo-popover-head {
@@ -493,8 +491,8 @@ body.ui-all-hidden #dashboard-root {
   border: 1px solid var(--panel-border);
   background: var(--panel-bg);
   box-shadow: var(--panel-shadow);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   pointer-events: auto;
   transition: background 0.3s ease, border-color 0.3s ease;
 }
@@ -660,8 +658,7 @@ body.ui-all-hidden #dashboard-root {
   border: 1px solid var(--panel-border);
   background: var(--panel-bg);
   box-shadow: var(--panel-shadow);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  contain: layout style paint;
   pointer-events: auto;
   min-height: 0;
   transition: background 0.3s ease, border-color 0.3s ease;
@@ -1203,8 +1200,6 @@ body.ui-all-hidden #dashboard-root {
   border: 1px solid var(--panel-border);
   background: var(--panel-bg);
   box-shadow: var(--panel-shadow);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1220,6 +1215,8 @@ body.ui-all-hidden #dashboard-root {
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0) scale(1);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .sp-section { display: flex; flex-direction: column; gap: 6px; }
@@ -1247,8 +1244,6 @@ body.ui-all-hidden #dashboard-root {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
   pointer-events: auto;
   cursor: pointer;

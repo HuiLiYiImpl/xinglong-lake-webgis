@@ -1,5 +1,6 @@
 export const CUMULUS_VERT = /* glsl */ `
-  attribute vec4 aPuffPos;   // xyz = world position, w = normalized height in cluster (0 base .. 1 crown)
+  uniform float uTime;
+  attribute vec4 aPuffPos;   // xyz = base world position, w = normalized height in cluster (0 base .. 1 crown)
   attribute vec4 aPuffStyle; // x = sizeX, y = sizeY, z = rotZ, w = seed
 
   varying vec2 vLocalPos;
@@ -10,7 +11,16 @@ export const CUMULUS_VERT = /* glsl */ `
   varying vec3 vCamUp;
   varying vec3 vCamFwd;
 
+  const float HALF_DOMAIN = 4800.0;
+  const float FULL_DOMAIN = 9600.0;
+
   void main() {
+    // Smooth GPU wind drift matching CPU back-to-front sort formula (eliminates per-frame buffer uploads)
+    float speedMult = 0.84 + fract(aPuffStyle.w * 0.37) * 0.28;
+    float wx = mod(aPuffPos.x + uTime * 8.5 * speedMult + HALF_DOMAIN, FULL_DOMAIN) - HALF_DOMAIN;
+    float wz = mod(aPuffPos.z + uTime * -4.2 * speedMult + HALF_DOMAIN, FULL_DOMAIN) - HALF_DOMAIN;
+    vec3 centerPos = vec3(wx, aPuffPos.y, wz);
+
     // Extract active camera basis from viewMatrix (works identically for main & mirrored reflection cameras)
     vec3 camRight = normalize(vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]));
     vec3 camUp    = normalize(vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]));
@@ -24,7 +34,7 @@ export const CUMULUS_VERT = /* glsl */ `
     );
     vec2 scaled = rotLocal * aPuffStyle.xy;
 
-    vec3 worldPos = aPuffPos.xyz + camRight * scaled.x + camUp * scaled.y;
+    vec3 worldPos = centerPos + camRight * scaled.x + camUp * scaled.y;
 
     vLocalPos = position.xy * 2.0;
     vWorldPos = worldPos;
@@ -38,38 +48,8 @@ export const CUMULUS_VERT = /* glsl */ `
   }
 `;
 
-const CLOUD_NOISE_GLSL = /* glsl */ `
-  vec2 cHash22(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.xx + p3.yz) * p3.zy) * 2.0 - 1.0;
-  }
-
-  float cGnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    float va = dot(normalize(cHash22(i + vec2(0.0, 0.0)) + 1e-4), f - vec2(0.0, 0.0));
-    float vb = dot(normalize(cHash22(i + vec2(1.0, 0.0)) + 1e-4), f - vec2(1.0, 0.0));
-    float vc = dot(normalize(cHash22(i + vec2(0.0, 1.0)) + 1e-4), f - vec2(0.0, 1.0));
-    float vd = dot(normalize(cHash22(i + vec2(1.0, 1.0)) + 1e-4), f - vec2(1.0, 1.0));
-    return mix(mix(va, vb, u.x), mix(vc, vd, u.x), u.y) * 0.5 + 0.5;
-  }
-
-  float cFbm4(vec2 p) {
-    float v = 0.0;
-    float a = 0.50;
-    mat2 rot = mat2(0.78, -0.625, 0.625, 0.78);
-    for (int i = 0; i < 4; i++) {
-      v += a * cGnoise(p);
-      p = rot * p * 2.03 + vec2(13.7, 29.1);
-      a *= 0.50;
-    }
-    return v;
-  }
-`;
-
 export const CUMULUS_FRAG = /* glsl */ `
+  uniform sampler2D uNoiseTex;
   uniform float uTime;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
@@ -90,11 +70,10 @@ export const CUMULUS_FRAG = /* glsl */ `
   varying vec3 vCamUp;
   varying vec3 vCamFwd;
 
-  ${CLOUD_NOISE_GLSL}
-
   void main() {
-    float r = length(vLocalPos);
-    if (r > 0.98 || uCloudIntensity < 0.005) discard;
+    float rSq = dot(vLocalPos, vLocalPos);
+    if (rSq > 0.9604 || uCloudIntensity < 0.005) discard;
+    float r = sqrt(rSq);
 
     // Three.js built-in cameraPosition stays accurate in both main & planar reflection passes
     vec3 toFrag = vWorldPos - cameraPosition;
@@ -105,17 +84,14 @@ export const CUMULUS_FRAG = /* glsl */ `
     float edgeWrapFade = 1.0 - smoothstep(3750.0, 4750.0, max(abs(vWorldPos.x), abs(vWorldPos.z)));
     if (nearCamFade * edgeWrapFade < 0.005) discard;
 
-    // Multi-scale domain-warped FBM carved by radial falloff -> genuine scalloped cauliflower edges (zero oval disc look!)
-    vec2 seedOff = vec2(vSeed * 19.7, vSeed * 11.3);
-    vec2 p = vLocalPos * 2.15 + seedOff;
-    vec2 evolve = vec2(uTime * 0.025, -uTime * 0.012);
-    vec2 warp = vec2(
-      cFbm4(p * 0.72 + evolve),
-      cFbm4(p * 0.72 - evolve * 0.75 + vec2(6.4, 14.2))
-    ) - 0.5;
-    float baseFbm = cFbm4(p + warp * 1.15 + evolve * 0.45);
-    float fineFbm = cFbm4(p * 2.35 - warp * 0.85 + vec2(15.3, 4.7));
-    float billow = 1.0 - abs(cGnoise(p * 1.65 + warp * 0.65) * 2.0 - 1.0);
+    // 4-tap baked tileable FBM/billow LUT (replaces 17 runtime gradient noise octaves / 68 normalizes!)
+    vec2 seedOff = vec2(vSeed * 0.413, vSeed * 0.271);
+    vec2 p = vLocalPos * 0.54 + seedOff;
+    vec2 evolve = vec2(uTime * 0.0062, -uTime * 0.0030);
+    vec2 warp = texture2D(uNoiseTex, p * 0.72 + evolve).rg - 0.5;
+    float baseFbm = texture2D(uNoiseTex, p + warp * 0.29 + evolve * 0.45).r;
+    float fineFbm = texture2D(uNoiseTex, p * 2.35 - warp * 0.21 + vec2(0.38, 0.19)).g;
+    float billow  = texture2D(uNoiseTex, p * 1.10 + warp * 0.16 + vec2(0.14, 0.63)).b;
     float shapeNoise = baseFbm * 0.56 + fineFbm * 0.26 + billow * 0.18;
 
     // Carve irregular cumulus silhouette: noise directly displaces radial contour
@@ -126,7 +102,7 @@ export const CUMULUS_FRAG = /* glsl */ `
 
     // 3D spherical-puff world-space normal + cluster vertical self-shadowing + internal lobe shading
     vec3 sunDir = normalize(uSunDir);
-    float nz = sqrt(max(0.08, 1.0 - min(0.92, dot(vLocalPos, vLocalPos))));
+    float nz = sqrt(max(0.08, 1.0 - min(0.92, rSq)));
     vec3 nWorld = normalize(
       vCamRight * (vLocalPos.x * 1.15) +
       vCamUp * (vLocalPos.y * 1.15) -

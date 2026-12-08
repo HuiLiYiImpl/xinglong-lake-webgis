@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { AtmosphereSettings, BasemapMode, SolarState } from '../geo/types';
 import { CUMULUS_FRAG, CUMULUS_VERT } from './cloudShaders';
+import { getSharedNoiseTexture } from './noiseTex';
 
 export interface CumulusCloudLayer {
   group: THREE.Group;
@@ -51,7 +52,6 @@ function generateCumulusPuffs(): PuffTemplate[] {
     spanZ: number,
     turretH: number,
     puffCount: number,
-    speedMult: number,
   ) => {
     const yaw = rnd() * Math.PI * 2;
     const cosY = Math.cos(yaw);
@@ -89,6 +89,8 @@ function generateCumulusPuffs(): PuffTemplate[] {
         sizeY = sizeX * (0.58 + rnd() * 0.16);
       }
 
+      const seed = rnd() * 100.0;
+      const fracSeed = (seed * 0.37) - Math.floor(seed * 0.37);
       puffs.push({
         baseX: wx,
         baseY: cy + dy,
@@ -97,36 +99,36 @@ function generateCumulusPuffs(): PuffTemplate[] {
         sizeX,
         sizeY,
         rotZ: (rnd() - 0.5) * 0.9,
-        seed: rnd() * 100.0,
-        speedMult,
+        seed,
+        speedMult: 0.84 + fracSeed * 0.28,
       });
     }
   };
 
-  // Tier 1: 14 basin-perimeter & high scenic cumulus formations (framing Xinglong Lake without obstructing landmarks)
+  // Tier 1: 14 basin-perimeter & high scenic cumulus formations (5-6 lush overlapping puffs each -> lower overdraw)
   for (let i = 0; i < 14; i++) {
     const ang = (i / 14) * Math.PI * 2 + (rnd() - 0.5) * 0.28;
     const rad = 1350 + rnd() * 1350;
     const cx = Math.cos(ang) * rad;
     const cz = Math.sin(ang) * rad;
     const cy = 380 + rnd() * 150;
-    const spanX = 340 + rnd() * 220;
+    const spanX = 360 + rnd() * 230;
     const spanZ = spanX * (0.58 + rnd() * 0.32);
     const turretH = 54 + rnd() * 42;
-    emitCluster(cx, cy, cz, spanX, spanZ, turretH, 8 + Math.floor(rnd() * 3), 0.90 + rnd() * 0.22);
+    emitCluster(cx, cy, cz, spanX, spanZ, turretH, 5 + Math.floor(rnd() * 2));
   }
 
-  // Tier 2: 22 outer scenic horizon cumulus banks (lush distant skyline backdrop & lake mirror reflections)
-  for (let i = 0; i < 22; i++) {
-    const ang = (i / 22) * Math.PI * 2 + (rnd() - 0.5) * 0.22;
+  // Tier 2: 20 outer scenic horizon cumulus banks (lush distant skyline backdrop)
+  for (let i = 0; i < 20; i++) {
+    const ang = (i / 20) * Math.PI * 2 + (rnd() - 0.5) * 0.22;
     const rad = 2500 + rnd() * 2100;
     const cx = Math.cos(ang) * rad;
     const cz = Math.sin(ang) * rad;
     const cy = 340 + rnd() * 280;
-    const spanX = 500 + rnd() * 380;
+    const spanX = 520 + rnd() * 390;
     const spanZ = spanX * (0.52 + rnd() * 0.34);
     const turretH = 72 + rnd() * 58;
-    emitCluster(cx, cy, cz, spanX, spanZ, turretH, 9 + Math.floor(rnd() * 3), 0.80 + rnd() * 0.24);
+    emitCluster(cx, cy, cz, spanX, spanZ, turretH, 6 + Math.floor(rnd() * 2));
   }
 
   return puffs;
@@ -168,6 +170,7 @@ export function createCumulusCloudLayer(): CumulusCloudLayer {
     side: THREE.FrontSide,
     toneMapped: true,
     uniforms: {
+      uNoiseTex: { value: getSharedNoiseTexture() },
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.5, 0.5, 0.5).normalize() },
       uSunColor: { value: new THREE.Color(1.0, 0.95, 0.87) },
@@ -192,11 +195,13 @@ export function createCumulusCloudLayer(): CumulusCloudLayer {
   mesh.renderOrder = 18;
   group.add(mesh);
 
-  const curX = new Float32Array(count);
-  const curZ = new Float32Array(count);
   const distSq = new Float32Array(count);
   const order = new Array<number>(count);
   for (let i = 0; i < count; i++) order[i] = i;
+  let lastSortCamX = Number.NaN;
+  let lastSortCamY = Number.NaN;
+  let lastSortCamZ = Number.NaN;
+  let lastSortTime = -10;
 
   return {
     group,
@@ -209,37 +214,52 @@ export function createCumulusCloudLayer(): CumulusCloudLayer {
       const cy = cameraPos.y;
       const cz = cameraPos.z;
 
-      for (let i = 0; i < count; i++) {
-        const t = templates[i];
-        const wx = wrapDomain(t.baseX + timeSec * WIND_VX * t.speedMult);
-        const wz = wrapDomain(t.baseZ + timeSec * WIND_VZ * t.speedMult);
-        curX[i] = wx;
-        curZ[i] = wz;
-        const dx = wx - cx;
-        const dy = t.baseY - cy;
-        const dz = wz - cz;
-        distSq[i] = dx * dx + dy * dy + dz * dz;
+      // Re-sort & re-upload instance buffers only when camera shifts > 18m or every 0.65s
+      // (Wind drift itself runs smoothly at 60fps directly inside CUMULUS_VERT!)
+      const dCamX = cx - lastSortCamX;
+      const dCamY = cy - lastSortCamY;
+      const dCamZ = cz - lastSortCamZ;
+      const needSort =
+        !Number.isFinite(lastSortCamX) ||
+        dCamX * dCamX + dCamY * dCamY + dCamZ * dCamZ > 324 ||
+        timeSec - lastSortTime > 0.65;
+
+      if (needSort) {
+        lastSortCamX = cx;
+        lastSortCamY = cy;
+        lastSortCamZ = cz;
+        lastSortTime = timeSec;
+
+        for (let i = 0; i < count; i++) {
+          const t = templates[i];
+          const wx = wrapDomain(t.baseX + timeSec * WIND_VX * t.speedMult);
+          const wz = wrapDomain(t.baseZ + timeSec * WIND_VZ * t.speedMult);
+          const dx = wx - cx;
+          const dy = t.baseY - cy;
+          const dz = wz - cz;
+          distSq[i] = dx * dx + dy * dy + dz * dz;
+        }
+
+        // Sort back-to-front (descending distance) for artifact-free soft volumetric alpha layering
+        order.sort((a, b) => distSq[b] - distSq[a]);
+
+        for (let i = 0; i < count; i++) {
+          const idx = order[i];
+          const t = templates[idx];
+          const o = i * 4;
+          posArray[o] = t.baseX;
+          posArray[o + 1] = t.baseY;
+          posArray[o + 2] = t.baseZ;
+          posArray[o + 3] = t.heightNorm;
+
+          styleArray[o] = t.sizeX;
+          styleArray[o + 1] = t.sizeY;
+          styleArray[o + 2] = t.rotZ;
+          styleArray[o + 3] = t.seed;
+        }
+        posAttr.needsUpdate = true;
+        styleAttr.needsUpdate = true;
       }
-
-      // Sort back-to-front (descending distance) for artifact-free soft volumetric alpha layering
-      order.sort((a, b) => distSq[b] - distSq[a]);
-
-      for (let i = 0; i < count; i++) {
-        const idx = order[i];
-        const t = templates[idx];
-        const o = i * 4;
-        posArray[o] = curX[idx];
-        posArray[o + 1] = t.baseY;
-        posArray[o + 2] = curZ[idx];
-        posArray[o + 3] = t.heightNorm;
-
-        styleArray[o] = t.sizeX;
-        styleArray[o + 1] = t.sizeY;
-        styleArray[o + 2] = t.rotZ;
-        styleArray[o + 3] = t.seed;
-      }
-      posAttr.needsUpdate = true;
-      styleAttr.needsUpdate = true;
 
       const goldenW =
         Math.max(0, 1 - Math.abs(solar.altitudeDeg - 10) / 15) * (1 - solar.nightGlow);

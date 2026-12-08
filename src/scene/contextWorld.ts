@@ -24,6 +24,7 @@ export interface ContextWorldSystem {
   setVegetationVisible: (visible: boolean) => void;
   setReflectionPassMode: (inReflection: boolean) => void;
   setDepthPassMode: (inDepth: boolean) => void;
+  setBloomPassMode: (inBloom: boolean) => void;
   dispose: () => void;
 }
 
@@ -1652,11 +1653,13 @@ export function createContextWorld(
       denseVeg.group.visible = visible;
     },
     setReflectionPassMode(inReflection: boolean) {
-      // Skip ~45k low-lying ground shrubs during planar mirror reflection (zero visual difference, big GPU win!)
+      // Skip low-lying ground shrubs & thin trunks during planar mirror reflection (zero visual loss, huge GPU win!)
       denseVeg.setShrubsVisible(!inReflection);
+      denseVeg.setTrunksVisible(!inReflection);
     },
     setDepthPassMode(inDepth: boolean) {
-      // Skip flat ground overlays (y < 0.1m) during depth pass; analytical y=0 plane reconstructs ground exactly!
+      // Skip flat ground overlays, low shrubs (y<2.5m) & thin trunks during depth pass;
+      // analytical y=0 plane reconstructs ground exactly and canopies/buildings handle occluders & DoF!
       if (inDepth) {
         prevCompoundRoadsVis = compoundRoadsGroup.visible;
         prevUrbanTurfVis = urbanTurf.mesh.visible;
@@ -1664,11 +1667,30 @@ export function createContextWorld(
         urbanTurf.mesh.visible = false;
         waterfrontPark?.setGroundTurfVisible(false);
         urbanRoadscape?.setFlatRoadsVisible(false);
+        denseVeg.setShrubsVisible(false);
+        denseVeg.setTrunksVisible(false);
       } else {
         compoundRoadsGroup.visible = prevCompoundRoadsVis;
         urbanTurf.mesh.visible = prevUrbanTurfVis;
         waterfrontPark?.setGroundTurfVisible(true);
         urbanRoadscape?.setFlatRoadsVisible(true);
+        denseVeg.setShrubsVisible(true);
+        denseVeg.setTrunksVisible(true);
+      }
+    },
+    setBloomPassMode(inBloom: boolean) {
+      // Keep tree canopies & buildings as occluders for lights/windows behind foliage, skip dark shrubs/trunks/turf
+      if (inBloom) {
+        prevUrbanTurfVis = urbanTurf.mesh.visible;
+        urbanTurf.mesh.visible = false;
+        waterfrontPark?.setGroundTurfVisible(false);
+        denseVeg.setShrubsVisible(false);
+        denseVeg.setTrunksVisible(false);
+      } else {
+        urbanTurf.mesh.visible = prevUrbanTurfVis;
+        waterfrontPark?.setGroundTurfVisible(true);
+        denseVeg.setShrubsVisible(true);
+        denseVeg.setTrunksVisible(true);
       }
     },
     dispose() {

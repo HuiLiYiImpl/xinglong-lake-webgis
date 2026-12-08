@@ -1,53 +1,84 @@
 /* ==================== ui-moments × Reference UTM Layout Styles ==================== */
 
-/* 1. Sculpted Centered Top Header Bar */
+/* 1. Sculpted Full-Width Command Header Bar (project monochrome × emerald palette) */
 .uav-header {
+  --hd-fill-top: rgba(252, 252, 253, 0.90);
+  --hd-fill-bot: rgba(241, 246, 244, 0.84);
+  --hd-line-edge: rgba(24, 24, 27, 0.24);
+  --hd-wing-line: rgba(24, 24, 27, 0.14);
+  --hd-grid: rgba(24, 24, 27, 0.032);
+  --hd-accent: var(--tone-ok);
+  --hd-shadow: 0 8px 26px rgba(9, 9, 11, 0.08);
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: 56px;
-  padding: 0 16px;
+  height: 58px;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  background: linear-gradient(180deg, var(--panel-bg) 0%, transparent 100%);
+  align-items: start;
   pointer-events: none;
-  z-index: 12;
+  z-index: 14;
+}
+
+body.theme-dark .uav-header {
+  --hd-fill-top: rgba(14, 16, 18, 0.90);
+  --hd-fill-bot: rgba(20, 26, 25, 0.84);
+  --hd-line-edge: rgba(250, 250, 250, 0.24);
+  --hd-wing-line: rgba(250, 250, 250, 0.14);
+  --hd-grid: rgba(250, 250, 250, 0.035);
+  --hd-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }
 
 .hd-wing {
+  position: relative;
+  height: 36px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--c-line);
-  background: var(--c-surface);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  box-shadow: var(--panel-shadow);
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hd-wing-line);
+  background:
+    repeating-linear-gradient(90deg, var(--hd-grid) 0 1px, transparent 1px 28px),
+    linear-gradient(180deg, var(--hd-fill-top) 0%, var(--hd-fill-bot) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--hd-shadow);
   pointer-events: auto;
-  width: fit-content;
+  min-width: 0;
 }
 
-.hd-left { justify-self: start; }
-.hd-right { justify-self: end; gap: 10px; }
+.hd-wing::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--hd-line-edge);
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.hd-left { justify-content: flex-start; }
+.hd-right { justify-content: flex-end; gap: 10px; }
 
 .hd-region {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
   color: var(--c-fg);
+  white-space: nowrap;
 }
 
 .hd-badge {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--tone-ok-bg);
   color: var(--tone-ok);
+  white-space: nowrap;
 }
 
 .hd-badge.is-danger {
@@ -57,79 +88,83 @@
 
 .uav-crest {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 11px;
-  padding: 7px 26px 8px;
-  margin-top: 2px;
-  border-radius: 0 0 18px 18px;
-  border: 1px solid var(--c-line-2);
-  border-top: none;
-  background: var(--c-surface);
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
-  box-shadow: var(--panel-shadow), inset 0 -1px 0 var(--c-line);
-  pointer-events: auto;
-}
-
-.uav-crest::before,
-.uav-crest::after {
-  content: '';
-  position: absolute;
-  bottom: -1px;
-  width: 28px;
-  height: 2px;
-  background: var(--c-fg);
-  opacity: 0.65;
-  border-radius: 999px;
-}
-
-.uav-crest::before { left: 26px; }
-.uav-crest::after { right: 26px; }
-
-.crest-mark {
-  width: 26px;
-  height: 26px;
-  color: var(--c-fg);
-  flex-shrink: 0;
-  transition: transform 0.6s var(--ease);
-}
-
-.uav-crest:hover .crest-mark {
-  transform: rotate(-14deg);
-}
-
-.crest-copy {
+  width: clamp(460px, 43vw, 660px);
+  height: 58px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  line-height: 1.1;
+  justify-content: center;
+  padding: 0 92px 5px;
+  pointer-events: auto;
+  filter: drop-shadow(0 6px 16px rgba(9, 9, 11, 0.08));
+}
+
+body.theme-dark .uav-crest {
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.48));
+}
+
+.crest-blur {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, var(--hd-grid) 0 1px, transparent 1px 28px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  clip-path: polygon(
+    0% 0%, 100% 0%, 100% 61.2%, 95.6% 61.2%, 90.6% 66%, 85.9% 81.9%,
+    83.2% 91.4%, 78.5% 96.6%, 21.5% 96.6%, 16.8% 91.4%, 14.1% 81.9%,
+    9.4% 66%, 4.4% 61.2%, 0% 61.2%
+  );
+  pointer-events: none;
+}
+
+.crest-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.crest-notch {
+  animation: crestPulse 3.6s ease-in-out infinite;
+}
+
+@keyframes crestPulse {
+  0%, 100% { fill-opacity: 0.72; }
+  50% { fill-opacity: 1; }
 }
 
 .crest-title {
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  position: relative;
+  z-index: 1;
+  font-size: clamp(15px, 1.3vw, 20px);
+  font-weight: 800;
+  letter-spacing: 0.14em;
   color: var(--c-fg);
+  background: linear-gradient(180deg, #09090b 0%, #27272a 72%, #065f46 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
   white-space: nowrap;
+  user-select: none;
 }
 
-.crest-sub {
-  font-size: 8.5px;
-  font-family: var(--f-mono);
-  letter-spacing: 0.2em;
-  color: var(--c-fg-3);
-  margin-top: 3px;
+body.theme-dark .crest-title {
+  background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 70%, #a7f3d0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .hd-datetime {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   font-size: 11px;
   font-family: var(--f-mono);
   font-variant-numeric: tabular-nums;
   color: var(--c-fg-2);
+  white-space: nowrap;
 }
 
 .hd-datetime em { font-style: normal; color: var(--c-fg-3); font-family: inherit; }
@@ -140,15 +175,16 @@
   border: 1px solid var(--c-line-2);
   background: var(--panel-surface);
   color: var(--c-fg);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 4px 9px;
-  border-radius: 8px;
+  padding: 3px 9px;
+  border-radius: 7px;
   cursor: pointer;
-  transition: background 0.16s ease, transform 45ms var(--press-ease);
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 45ms var(--press-ease);
 }
 
-.hd-action-btn:hover { background: var(--c-surface-hover); }
+.hd-action-btn:hover { background: var(--c-surface-hover); border-color: var(--hd-accent); }
 .hd-action-btn:active { transform: scale(0.96); }
 
 /* 2. Top-Center 5-KPI Floating Ribbon */
@@ -181,8 +217,6 @@
   border-radius: 12px;
   border: 1px solid var(--c-line);
   background: var(--c-surface);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--panel-shadow);
   color: var(--c-fg);
   cursor: pointer;
@@ -381,9 +415,9 @@
   transform: translate3d(11px, 0, 0);
 }
 
-/* 3. Left & Right 324px Rails (balanced high-density 6+6 layout) */
+/* 3. Left & Right 324px Rails (locked bottom-aligned 6+6 layout) */
 .uav-rail {
-  top: 60px;
+  top: 48px;
   bottom: 10px;
   width: 324px;
   gap: 6px;
@@ -407,11 +441,8 @@
   border-radius: 13px;
   border-color: var(--c-line);
   background: var(--c-surface);
-  flex-shrink: 0;
-}
-
-.uav-rail-left {
-  gap: 8px;
+  flex: 1 0 auto;
+  justify-content: space-between;
 }
 
 .card-title {
@@ -599,28 +630,32 @@
 .bar-planned { fill: var(--c-fg-3); fill-opacity: 0.36; }
 .bar-executed { fill: var(--c-fg); fill-opacity: 0.88; }
 
-/* 4. Right Rail Cards (intrinsic compact height — no clipped alerts or blank voids) */
+/* 4. Right Rail Cards (flex-locked to match left rail bottom edge at every desktop height) */
 .uav-card-alerts {
-  flex: 0 0 auto;
-  min-height: 0;
+  flex: 1.05 1 auto;
+  min-height: 98px;
+  overflow: hidden;
 }
 
 .alert-list {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 3.5px;
-  max-height: 134px;
+  max-height: 160px;
   overflow-y: auto;
 }
 
 .uav-card-mid {
-  flex: 0 0 auto;
-  min-height: 0;
+  flex: 1.65 1 auto;
+  min-height: 132px;
+  overflow: hidden;
 }
 
 .mid-body {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 4px;
-  max-height: 190px;
+  max-height: 224px;
   overflow-y: auto;
 }
 
@@ -780,10 +815,10 @@
 
 /* Right Card 4: 飞行态势 / Single-Drone Telemetry */
 .uav-card-flight {
-  flex: 0 0 auto;
+  flex: 1.1 0 auto;
 }
 
-.flight-body { display: flex; flex-direction: column; gap: 5px; }
+.flight-body { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 5px; }
 .ft-main { display: flex; align-items: center; gap: 12px; padding: 1px 2px; }
 .af-donut { width: 64px; height: 64px; flex-shrink: 0; }
 .af-arc { fill: none; stroke-width: 6.5; stroke-linecap: round; }
@@ -840,8 +875,8 @@
   border-radius: 13px;
   border: 1px solid var(--c-line);
   background: var(--c-surface);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   box-shadow: var(--panel-shadow);
   pointer-events: auto;
   z-index: 12;
@@ -884,8 +919,6 @@ body.is-rails-collapsed .uav-map-tools {
   border: 1px solid var(--c-line);
   background: var(--c-surface);
   box-shadow: var(--panel-shadow);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -900,6 +933,8 @@ body.is-rails-collapsed .uav-map-tools {
   opacity: 1;
   pointer-events: auto;
   transform: translateX(0) scale(1);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 /* Make #hud-root a full-viewport pass-through layer so both .uav-map-tools and .uav-dock are true viewport-fixed */
@@ -926,10 +961,15 @@ body.is-rails-collapsed .uav-map-tools {
   pointer-events: auto;
 }
 
+@media (max-width: 1340px) {
+  .hd-datetime em,
+  .hd-badge { display: none; }
+}
+
 @media (max-width: 1180px) {
   .uav-kpi-ribbon { gap: 5px; }
   .rk-pill { min-width: 92px; padding: 5px 8px; }
-  .hd-wing { display: none; }
+  .hd-wing > * { display: none; }
 }
 
 @media (max-width: 1060px) {
@@ -1176,15 +1216,18 @@ body.theme-dark .hm-lvl-4 { fill: #34d399; background: #34d399; }
 
 /* Left Extra 1: 7日计划与执行 */
 .uav-card-plan {
-  flex: 0 0 auto;
+  flex: 1.45 0 auto;
 }
 .plan-bars-wrap {
+  flex: 1;
   width: 100%;
-  display: block;
+  display: flex;
+  align-items: center;
 }
 .uav-card-plan .trend-bars {
   width: 100%;
   height: auto;
+  max-height: 162px;
   aspect-ratio: 302 / 132;
 }
 .bar-col { cursor: default; }
@@ -1193,16 +1236,20 @@ body.theme-dark .hm-lvl-4 { fill: #34d399; background: #34d399; }
 
 /* Left Extra 2: 起降机巢与感知设施 */
 .uav-card-vp {
-  flex: 0 0 auto;
+  flex: 1.35 0 auto;
 }
 .vp-list {
+  flex: 1;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 4.5px;
 }
 .ai-list {
+  flex: 1;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 4px;
 }
 .vp-row,
@@ -1252,7 +1299,7 @@ body.theme-dark .hm-lvl-4 { fill: #34d399; background: #34d399; }
 
 /* Right Extra 1: AI 巡检识别事件 */
 .uav-card-ai {
-  flex: 0 0 auto;
+  flex: 1.1 0 auto;
 }
 .ai-row .fr-tag {
   min-width: 68px;
@@ -1269,7 +1316,7 @@ body.theme-dark .hm-lvl-4 { fill: #34d399; background: #34d399; }
 }
 
 /* Right Extra 2: 空防反制与调度日志 */
-.uav-card-sec { flex: 0 0 auto; }
+.uav-card-sec { flex: 1 0 auto; }
 .sec-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1298,7 +1345,7 @@ body.theme-dark .hm-lvl-4 { fill: #34d399; background: #34d399; }
 .sec-kpi b.tone-info { color: var(--tone-info); }
 .sec-kpi b.tone-danger { color: var(--tone-danger); }
 
-.sec-logs { display: flex; flex-direction: column; gap: 3.5px; }
+.sec-logs { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 3.5px; }
 .sec-log-row {
   display: flex;
   align-items: center;
@@ -1334,13 +1381,12 @@ body.theme-dark .hm-lvl-4 { fill: #34d399; background: #34d399; }
 .sec-foot b { font-family: var(--f-mono); color: var(--c-fg); }
 
 @media (max-height: 1140px) {
-  .uav-rail { gap: 4px; bottom: 8px; }
-  .uav-rail-left { gap: 4px; }
+  .uav-rail { gap: 5px; bottom: 10px; }
   .uav-card { padding: 4.5px 9px; gap: 3px; }
   .alert-list { gap: 3px; max-height: 86px; }
   .alert-item { padding: 4px 7px; }
   .wx-left, .wx-right { padding: 5px 7px; gap: 3px; }
-  .mid-body { gap: 3px; max-height: 143px; }
+  .mid-body { gap: 3px; max-height: 148px; }
   .fleet-row, .vp-row, .ai-row { padding: 3.5px 7px; }
   .flight-body { gap: 3px; }
   .af-donut { width: 54px; height: 54px; }
@@ -1351,5 +1397,6 @@ body.theme-dark .hm-lvl-4 { fill: #34d399; background: #34d399; }
 
 @media (min-height: 1320px) {
   .uav-rail { gap: 9px; bottom: 12px; }
+  .uav-map-tools, .uav-dock { bottom: 12px; }
   .uav-card { padding: 9px 12px; gap: 6.5px; }
 }

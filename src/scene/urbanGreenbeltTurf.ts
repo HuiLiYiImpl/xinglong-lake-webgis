@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { lngLatToLocalXZ } from '../geo/coords';
 import type { BasemapMode, SolarState, XinglongGeoBundle } from '../geo/types';
 import type { ArchitecturalTextureLibrary } from './textures';
+import { getSharedNoiseTexture } from './noiseTex';
 
 export interface UrbanGreenbeltTurfSystem {
   mesh: THREE.Mesh;
@@ -184,6 +185,7 @@ export function createUrbanGreenbeltTurf(
 
   const uniforms = {
     uGreenMask: { value: maskTex },
+    uNoiseTex: { value: getSharedNoiseTexture() },
     uMaskBounds: {
       value: new THREE.Vector4(MASK_MIN_X, MASK_MIN_Z, 1 / MASK_SPAN_X, 1 / MASK_SPAN_Z),
     },
@@ -240,6 +242,7 @@ export function createUrbanGreenbeltTurf(
         #include <common>
         varying vec3 vTurfWorldPos;
         uniform sampler2D uGreenMask;
+        uniform sampler2D uNoiseTex;
         uniform vec4 uMaskBounds;
         uniform float uTurfFineScale;
         uniform float uTurfMacroScale;
@@ -247,33 +250,12 @@ export function createUrbanGreenbeltTurf(
         uniform float uGoldenW;
         uniform float uDarkBasemap;
 
-        float utHash(vec2 p) {
-          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-          p3 += dot(p3, p3.yzx + 33.33);
-          return fract((p3.x + p3.y) * p3.z);
-        }
-
         float utNoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(utHash(i), utHash(i + vec2(1.0, 0.0)), u.x),
-            mix(utHash(i + vec2(0.0, 1.0)), utHash(i + vec2(1.0, 1.0)), u.x),
-            u.y
-          );
+          return texture2D(uNoiseTex, p * 0.1667).a;
         }
 
         float utFbm(vec2 p) {
-          float v = 0.0;
-          float a = 0.52;
-          mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-          for (int i = 0; i < 3; i++) {
-            v += a * utNoise(p);
-            p = rot * p * 2.05 + vec2(13.7, 29.1);
-            a *= 0.48;
-          }
-          return v;
+          return texture2D(uNoiseTex, p * 0.25).r;
         }
         `,
       )

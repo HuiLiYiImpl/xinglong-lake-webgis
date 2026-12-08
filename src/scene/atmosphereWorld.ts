@@ -7,6 +7,7 @@ import type {
   XinglongGeoBundle,
 } from '../geo/types';
 import { createCumulusCloudLayer } from './cumulusClouds';
+import { getSharedNoiseTexture } from './noiseTex';
 import { WATER_LEVEL_Y } from './water';
 
 export interface AtmosphereWorldSystem {
@@ -123,40 +124,8 @@ const WORLD_PLANE_VERT = /* glsl */ `
   }
 `;
 
-const NOISE_GLSL = /* glsl */ `
-  vec2 hash22(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.xx + p3.yz) * p3.zy) * 2.0 - 1.0;
-  }
-
-  float gnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-
-    float va = dot(normalize(hash22(i + vec2(0.0, 0.0)) + 1e-4), f - vec2(0.0, 0.0));
-    float vb = dot(normalize(hash22(i + vec2(1.0, 0.0)) + 1e-4), f - vec2(1.0, 0.0));
-    float vc = dot(normalize(hash22(i + vec2(0.0, 1.0)) + 1e-4), f - vec2(0.0, 1.0));
-    float vd = dot(normalize(hash22(i + vec2(1.0, 1.0)) + 1e-4), f - vec2(1.0, 1.0));
-
-    return mix(mix(va, vb, u.x), mix(vc, vd, u.x), u.y) * 0.5 + 0.5;
-  }
-
-  float fbm3(vec2 p) {
-    float v = 0.0;
-    float a = 0.52;
-    mat2 rot = mat2(0.754, -0.656, 0.656, 0.754);
-    for (int i = 0; i < 3; i++) {
-      v += a * gnoise(p);
-      p = rot * p * 2.04 + vec2(17.3, 31.9);
-      a *= 0.48;
-    }
-    return v;
-  }
-`;
-
 const LAKE_MIST_FRAG = /* glsl */ `
+  uniform sampler2D uNoiseTex;
   uniform float uTime;
   uniform vec3 uCamPos;
   uniform vec3 uSunDir;
@@ -174,8 +143,6 @@ const LAKE_MIST_FRAG = /* glsl */ `
 
   varying vec3 vWorldPos;
 
-  ${NOISE_GLSL}
-
   void main() {
     vec3 toFrag = vWorldPos - uCamPos;
     float camDist = length(toFrag);
@@ -192,22 +159,20 @@ const LAKE_MIST_FRAG = /* glsl */ `
     float lakeAffinity = texture2D(uLakeMask, clamp(mUv, 0.002, 0.998)).r * inBounds;
     float radialFade = 1.0 - smoothstep(1200.0, 2450.0, length(vWorldPos.xz));
     float spatialMask = mix(0.24, 1.0, lakeAffinity) * radialFade;
+    if (spatialMask < 0.005) discard;
 
-    // Domain-warped drifting mist ribbons with subtle layer parallax
-    vec2 drift = vec2(uTime * (0.011 + uLayerIndex * 0.003), -uTime * (0.0065 + uLayerIndex * 0.002));
-    vec2 p = vWorldPos.xz * (0.00145 + uLayerIndex * 0.00022) + vec2(uLayerIndex * 4.7, -uLayerIndex * 3.1);
-    vec2 warp = vec2(
-      fbm3(p * 0.85 + drift * 0.7),
-      fbm3(p * 0.85 - drift * 0.6 + vec2(9.2, 5.4))
-    ) - 0.5;
-    float n1 = fbm3(p + warp * 1.15 + drift);
-    float n2 = fbm3(p * 2.15 - warp * 0.75 + drift * 1.45 + vec2(14.1, 8.3));
+    // 3-tap baked domain-warped drifting mist ribbons (replaces 4x fbm3 = 48 runtime normalizes/layer!)
+    vec2 drift = vec2(uTime * (0.0028 + uLayerIndex * 0.0008), -uTime * (0.0016 + uLayerIndex * 0.0005));
+    vec2 p = vWorldPos.xz * (0.00036 + uLayerIndex * 0.00006) + vec2(uLayerIndex * 0.43, -uLayerIndex * 0.29);
+    vec2 warp = texture2D(uNoiseTex, p * 0.85 + drift * 0.7).rg - 0.5;
+    float n1 = texture2D(uNoiseTex, p + warp * 0.28 + drift).r;
+    float n2 = texture2D(uNoiseTex, p * 2.15 - warp * 0.19 + drift * 1.45 + vec2(0.35, 0.21)).g;
     float wisp = pow(smoothstep(0.46, 0.84, n1 * 0.68 + n2 * 0.34), 1.25);
 
     // Prevent harsh plane slicing close to camera & soften straight-down view slightly
     float nearFade = smoothstep(105.0, 420.0, camDist);
     float obliqueBoost = mix(0.68, 1.18, clamp(1.0 - abs(rayDir.y), 0.0, 1.0));
-    float layerWeight = mix(0.088, 0.056, uLayerIndex * 0.5);
+    float layerWeight = mix(0.118, 0.084, uLayerIndex);
 
     // Mie forward scatter warms the mist toward the sun
     float sunDot = max(dot(rayDir, normalize(uSunDir)), 0.0);
@@ -261,8 +226,10 @@ export function createAtmosphereWorld(bundle: XinglongGeoBundle): AtmosphereWorl
   const mistGeo = new THREE.PlaneGeometry(5200, 5200, 1, 1);
   mistGeo.rotateX(-Math.PI / 2);
 
-  const mistHeights = [WATER_LEVEL_Y + 3.5, WATER_LEVEL_Y + 11.0, WATER_LEVEL_Y + 22.0];
+  // 2 parallax layers (with balanced alpha weights) match the 3-layer silhouette at 33% less overdraw
+  const mistHeights = [WATER_LEVEL_Y + 5.0, WATER_LEVEL_Y + 18.0];
   const mistMats: THREE.ShaderMaterial[] = [];
+  const sharedNoiseTex = getSharedNoiseTexture();
 
   mistHeights.forEach((y, idx) => {
     const mat = new THREE.ShaderMaterial({
@@ -272,6 +239,7 @@ export function createAtmosphereWorld(bundle: XinglongGeoBundle): AtmosphereWorl
       side: THREE.FrontSide,
       toneMapped: true,
       uniforms: {
+        uNoiseTex: { value: sharedNoiseTex },
         uTime: { value: 0 },
         uCamPos: { value: new THREE.Vector3(0, 800, 1200) },
         uSunDir: { value: new THREE.Vector3(0.5, 0.5, 0.5).normalize() },
@@ -307,18 +275,23 @@ export function createAtmosphereWorld(bundle: XinglongGeoBundle): AtmosphereWorl
 
   let inReflectionPass = false;
   let lastMistWanted = true;
+  let lastCloudsWanted = true;
 
   return {
     group,
     setReflectionPassMode(inReflection) {
       inReflectionPass = inReflection;
-      // Hide low lake-surface mist in planar water mirror pass while keeping 3D sky clouds reflected!
+      // Skip mist & overdrawing 3D cloud billboards in planar water mirror pass
+      // (water shader already synthesizes crisp reflected sky clouds on open-sky water pixels!)
       mistGroup.visible = lastMistWanted && !inReflectionPass;
+      cumulusClouds.group.visible = lastCloudsWanted && !inReflectionPass;
     },
     update(timeSec, solar, basemap, cameraPos, zoom, settings) {
-      const mistWanted = settings.enabled && settings.fogIntensity > 0.005;
+      // Skip mist draw calls entirely in close-up zoom where shader altWeight fades to 0
+      const mistWanted = settings.enabled && settings.fogIntensity > 0.005 && zoom < 17.35;
       const cloudsWanted = settings.enabled && settings.cloudIntensity > 0.005;
       lastMistWanted = mistWanted;
+      lastCloudsWanted = cloudsWanted;
 
       group.visible = mistWanted || cloudsWanted;
       mistGroup.visible = mistWanted && !inReflectionPass;

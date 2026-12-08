@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { lngLatToLocalXZ } from '../geo/coords';
 import type { BasemapMode, SolarState, XinglongGeoBundle } from '../geo/types';
 import type { ArchitecturalTextureLibrary } from './textures';
+import { getSharedNoiseTexture } from './noiseTex';
 
 const INF_DIST = 1e20;
 
@@ -216,6 +217,7 @@ export function createMasterplanTurfMaterial(
 
   const uniforms = {
     uLandShoreMap: { value: shoreMap ? shoreMap.texture : fallbackShore! },
+    uNoiseTex: { value: getSharedNoiseTexture() },
     uLandShoreBounds: {
       value: shoreMap ? shoreMap.bounds.clone() : new THREE.Vector4(0, 0, 0.0001, 0.0001),
     },
@@ -267,6 +269,7 @@ export function createMasterplanTurfMaterial(
         #include <common>
         varying vec3 vTurfWorldPos;
         uniform sampler2D uLandShoreMap;
+        uniform sampler2D uNoiseTex;
         uniform vec4 uLandShoreBounds;
         uniform float uTurfFineScale;
         uniform float uTurfMacroScale;
@@ -275,33 +278,12 @@ export function createMasterplanTurfMaterial(
         uniform float uGoldenW;
         uniform float uDarkBasemap;
 
-        float turfHash(vec2 p) {
-          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-          p3 += dot(p3, p3.yzx + 33.33);
-          return fract((p3.x + p3.y) * p3.z);
-        }
-
         float turfNoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(turfHash(i), turfHash(i + vec2(1.0, 0.0)), u.x),
-            mix(turfHash(i + vec2(0.0, 1.0)), turfHash(i + vec2(1.0, 1.0)), u.x),
-            u.y
-          );
+          return texture2D(uNoiseTex, p * 0.1667).a;
         }
 
         float turfFbm(vec2 p) {
-          float v = 0.0;
-          float a = 0.5;
-          mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-          for (int i = 0; i < 4; i++) {
-            v += a * turfNoise(p);
-            p = rot * p * 2.03 + vec2(13.7, 29.1);
-            a *= 0.5;
-          }
-          return v;
+          return texture2D(uNoiseTex, p * 0.25).r;
         }
         `,
       )

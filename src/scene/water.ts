@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { lngLatToLocalXZ } from '../geo/coords';
 import { BOOKSTORE_UNDERWATER_CENTER } from '../geo/landmarks';
 import type { SolarState, TributaryWaterData, XinglongGeoBundle } from '../geo/types';
+import { getSharedNoiseTexture } from './noiseTex';
 
 export const WATER_LEVEL_Y = 0.16;
 
@@ -366,6 +367,7 @@ const WATER_FRAG = /* glsl */ `
   uniform vec4 uShoreBounds; // (minX, minZ, invSpanX, invSpanZ)
   uniform sampler2D uShoreMap;
   uniform sampler2D uReflMap; // Real-time 3D planar mirror reflection texture (Linear HDR RGB + alpha coverage)
+  uniform sampler2D uNoiseTex; // Shared 256x256 seamless noise LUT (cuts ~68 runtime normalizes/pixel!)
   uniform float uRaytrace;   // 0.0 = Standard, 1.0 = Real-time Ray-Traced Quality mode
   uniform float uPoolMode;   // 0.0 = Xinglong Lake, 1.0 = Silicon Cube Mirror Pool, 2.0 = Flowing Tributary River
   uniform vec2 uPoolCenter;  // Silicon Cube pool center XZ
@@ -422,19 +424,11 @@ const WATER_FRAG = /* glsl */ `
   }
 
   float vnoise(vec2 p) {
-    return gnoiseD(p).x * 0.5 + 0.5;
+    return texture2D(uNoiseTex, p * 0.1667).a;
   }
 
-  float fbm3(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    mat2 rot = mat2(0.731, -0.682, 0.682, 0.731);
-    for (int i = 0; i < 3; i++) {
-      v += a * (gnoiseD(p).x * 0.5 + 0.5);
-      p = rot * p * 2.07 + vec2(19.3, 41.7);
-      a *= 0.5;
-    }
-    return v;
+  float fbmTex(vec2 p) {
+    return texture2D(uNoiseTex, p * 0.25).r;
   }
 
   // True lacy cellular/Voronoi shallow-water solar caustics (organic refracted light webs)
@@ -485,14 +479,11 @@ const WATER_FRAG = /* glsl */ `
     float isRiver = step(1.5, uPoolMode);
     outFlowStreak = 0.0;
 
-    // Organic domain-warped wind-gust sheets ("cat's-paws") & slow lake current tonal variation
-    vec2 warp = vec2(
-      gnoiseD(wp * 0.0022 + vec2(uTime * 0.008, -uTime * 0.005)).x,
-      gnoiseD(wp * 0.0022 + vec2(-uTime * 0.006, uTime * 0.009) + 13.7).x
-    );
-    float gustField = fbm3(wp * 0.0026 + warp * 0.95 + vec2(uTime * 0.011, -uTime * 0.007));
+    // Organic domain-warped wind-gust sheets ("cat's-paws") & slow lake current tonal variation (LUT-accelerated!)
+    vec2 warp = (texture2D(uNoiseTex, wp * 0.00055 + vec2(uTime * 0.0020, -uTime * 0.0013)).rg - 0.5) * 1.4;
+    float gustField = fbmTex(wp * 0.0026 + warp * 0.95 + vec2(uTime * 0.011, -uTime * 0.007));
     outWindPatch = mix(0.28, 1.28, smoothstep(0.26, 0.74, gustField));
-    outCurrentVar = fbm3(wp * 0.0018 - warp * 0.65 + vec2(4.2, 9.1));
+    outCurrentVar = texture2D(uNoiseTex, (wp * 0.0018 - warp * 0.65) * 0.25 + vec2(0.32, 0.71)).g;
 
     float calmPool = mix(1.0, 0.36, isPool);
     float shoreCalm = mix(0.55, 1.0, smoothstep(0.5, 14.0, nearDistM));
@@ -547,15 +538,15 @@ const WATER_FRAG = /* glsl */ `
       vec3 r2 = gnoiseD(fastP1);
       vec3 r3 = gnoiseD(fastP2);
 
-      // Fine sparkling river surface wavelets visible up close
-      vec3 r4 = gnoiseD(vec2((along - uTime * 15.0 * channelSpeed) * 0.55, across * 0.92 + 5.7));
-
-      // Project channel-local (d/dalong, d/dacross) gradients back to world XZ
+      // Project channel-local (d/dalong, d/dacross) gradients back to world XZ (skip micro octave at far distance)
       vec2 gradLocal =
         vec2(r1.y * 0.048, r1.z * 0.165) * 0.72 +
         vec2(r2.y * 0.115, r2.z * 0.28) * (0.48 * mix(0.45, 1.0, lodMid)) +
-        vec2(r3.y * 0.24, r3.z * 0.48) * (0.28 * mix(0.30, 1.0, lodFine)) +
-        vec2(r4.y * 0.55, r4.z * 0.92) * (0.14 * lodMicro);
+        vec2(r3.y * 0.24, r3.z * 0.48) * (0.28 * mix(0.30, 1.0, lodFine));
+      if (lodMicro > 0.005) {
+        vec3 r4 = gnoiseD(vec2((along - uTime * 15.0 * channelSpeed) * 0.55, across * 0.92 + 5.7));
+        gradLocal += vec2(r4.y * 0.55, r4.z * 0.92) * (0.14 * lodMicro);
+      }
 
       vec2 worldGrad = (flowDir * gradLocal.x + perpDir * gradLocal.y) * 1.15;
 
@@ -579,55 +570,57 @@ const WATER_FRAG = /* glsl */ `
       return;
     }
 
-    // Local organic eddy warp breaks any directional alignment into natural inland-lake ripples
-    vec2 eddyWarp = vec2(
-      gnoiseD(wp * 0.014 + vec2(uTime * 0.06, -uTime * 0.04)).x,
-      gnoiseD(wp * 0.014 + vec2(-uTime * 0.05, uTime * 0.07) + 27.4).x
-    ) * 6.5;
+    // Local organic eddy warp via single LUT lookup (breaks any directional alignment into natural inland-lake ripples)
+    vec2 eddyWarp = (texture2D(uNoiseTex, wp * 0.00233 + vec2(uTime * 0.010, -uTime * 0.0067)).rg - 0.5) * 9.5;
     vec2 pW = wp + eddyWarp;
 
-    // 6 irrational-angle rotated aperiodic octaves (golden-angle spaced, counter-drifting!)
+    // 6 irrational-angle rotated aperiodic octaves with distance early-out (skips Octaves 4-6 when LOD weight == 0!)
     // Octave 1: Very gentle organic lake undulations (~55 m, subtle slope — never corduroy stripes!)
     mat2 R1 = mat2(0.940, -0.342, 0.342, 0.940);
     vec3 o1 = gnoiseD(R1 * (pW * 0.018) + vec2(uTime * 0.14, uTime * 0.08));
-    vec2 g1 = (o1.yz * R1) * 0.030;
+    vec2 totalGrad = (o1.yz * R1) * 0.030;
 
     // Octave 2: Irregular breezy wavelets (~24 m)
     mat2 R2 = mat2(-0.500, -0.866, 0.866, -0.500);
     vec3 o2 = gnoiseD(R2 * (pW * 0.042) + vec2(-uTime * 0.24, uTime * 0.19) + 11.3);
-    vec2 g2 = (o2.yz * R2) * (0.052 * mix(0.45, 1.0, lodMid));
+    totalGrad += (o2.yz * R2) * (0.052 * mix(0.45, 1.0, lodMid));
 
     // Octave 3: Interlocking wind chop (~11 m)
     mat2 R3 = mat2(-0.766, 0.643, -0.643, -0.766);
     vec3 o3 = gnoiseD(R3 * (pW * 0.092) + vec2(uTime * 0.38, -uTime * 0.31) + 29.1);
-    vec2 g3 = (o3.yz * R3) * (0.064 * mix(0.28, 1.0, lodMid));
+    totalGrad += (o3.yz * R3) * (0.064 * mix(0.28, 1.0, lodMid));
 
-    // Octave 4: Crisp capillary breeze ripples (~4.8 m)
-    mat2 R4 = mat2(0.342, 0.940, -0.940, 0.342);
-    vec3 o4 = gnoiseD(R4 * (wp * 0.21) + vec2(-uTime * 0.62, -uTime * 0.44) + 53.7);
-    vec2 g4 = (o4.yz * R4) * (0.056 * lodFine);
+    // Octave 4: Crisp capillary breeze ripples (~4.8 m, close/mid only)
+    float o4x = 0.0;
+    if (lodFine > 0.005) {
+      mat2 R4 = mat2(0.342, 0.940, -0.940, 0.342);
+      vec3 o4 = gnoiseD(R4 * (wp * 0.21) + vec2(-uTime * 0.62, -uTime * 0.44) + 53.7);
+      totalGrad += (o4.yz * R4) * (0.056 * lodFine);
+      o4x = o4.x;
+    }
 
-    // Octave 5: Fine sparkling close-up wavelets (~2.1 m)
-    mat2 R5 = mat2(0.866, -0.500, 0.500, 0.866);
-    vec3 o5 = gnoiseD(R5 * (wp * 0.48) + vec2(uTime * 0.88, uTime * 0.65) + 77.2);
-    vec2 g5 = (o5.yz * R5) * (0.040 * lodMicro);
+    // Octaves 5 & 6: Fine sparkling close-up wavelets & micro-sheen (< 260m only!)
+    if (lodMicro > 0.005) {
+      mat2 R5 = mat2(0.866, -0.500, 0.500, 0.866);
+      vec3 o5 = gnoiseD(R5 * (wp * 0.48) + vec2(uTime * 0.88, uTime * 0.65) + 77.2);
+      totalGrad += (o5.yz * R5) * (0.040 * lodMicro);
 
-    // Octave 6: Liquid micro-sheen right beside bookstore glass & pier (~0.95 m)
-    vec3 o6 = gnoiseD(wp * 1.05 + vec2(-uTime * 1.25, uTime * 0.92) + 101.4);
-    vec2 g6 = o6.yz * (0.024 * lodMicro);
+      vec3 o6 = gnoiseD(wp * 1.05 + vec2(-uTime * 1.25, uTime * 0.92) + 101.4);
+      totalGrad += o6.yz * (0.024 * lodMicro);
+    }
 
-    vec2 totalGrad = (g1 + g2 + g3 + g4 + g5 + g6) * outWindPatch * calmPool * shoreCalm;
+    totalGrad *= outWindPatch * calmPool * shoreCalm;
 
     // Crisp animated shoreline lapping wavelets rolling toward the bank, islands & beach (0..12 m)
     float lapZone = (1.0 - smoothstep(0.3, 12.0, nearDistM)) * (1.0 - isPool);
     if (lapZone > 0.005) {
-      float phaseVar = gnoiseD(wp * 0.055).x * 3.8;
+      float phaseVar = (vnoise(wp * 0.055) - 0.5) * 7.2;
       float lapWave = cos(nearDistM * 2.05 + uTime * 2.35 + phaseVar);
       totalGrad += shoreDir * lapWave * (0.078 * lapZone * mix(0.35, 1.0, lodFine));
     }
 
     outNormal = normalize(vec3(-totalGrad.x, 1.0, -totalGrad.y));
-    outCrest = clamp(0.5 + 0.28 * o2.x + 0.24 * o3.x + 0.16 * o4.x, 0.0, 1.0);
+    outCrest = clamp(0.5 + 0.28 * o2.x + 0.24 * o3.x + 0.16 * o4x, 0.0, 1.0);
   }
 
   // Procedural reflected sky dome with soft drifting cumulus clouds + Mie solar glow
@@ -642,8 +635,8 @@ const WATER_FRAG = /* glsl */ `
     sky *= dayTame;
 
     vec2 cloudUV = R.xz / (ry + 0.18) * 0.52 + vec2(uTime * 0.004, -uTime * 0.002);
-    float c1 = fbm3(cloudUV * 1.25);
-    float c2 = fbm3(cloudUV * 2.6 - vec2(uTime * 0.006, 1.7));
+    float c1 = fbmTex(cloudUV * 1.25);
+    float c2 = texture2D(uNoiseTex, (cloudUV * 2.6 - vec2(uTime * 0.006, 1.7)) * 0.25).g;
     float cloudMask = smoothstep(0.48, 0.80, c1 * 0.70 + c2 * 0.36) * smoothstep(0.04, 0.30, ry);
 
     vec3 cloudDay = mix(vec3(0.32, 0.42, 0.48), vec3(0.56, 0.62, 0.65), clamp(c2, 0.0, 1.0));
@@ -706,7 +699,7 @@ const WATER_FRAG = /* glsl */ `
     float dayStrength = clamp(uSunIntensity * 0.45, 0.05, 1.15);
 
     // 3. Silky-Soft Organic Shallow-to-Deep Bathymetry (asymptotic exponential decay — ZERO halo ring!)
-    float macroShoal = fbm3(vWorldPos.xz * 0.0032 + vec2(3.7, -5.2));
+    float macroShoal = fbmTex(vWorldPos.xz * 0.0032 + vec2(3.7, -5.2));
     float shoalVar = (macroShoal - 0.5) * mix(68.0, 14.0, isRiver) * smoothstep(3.0, 55.0, broadDistM) * (1.0 - isPool);
     float organicDistM = max(0.0, broadDistM + shoalVar);
 
@@ -780,10 +773,13 @@ const WATER_FRAG = /* glsl */ `
     vec3 skyRefl = sampleReflectedSky(normalize(R), L, goldenW);
 
     float treeReflZone = (1.0 - smoothstep(2.0, mix(28.0, 14.0, isRiver), broadDistM)) * (1.0 - smoothstep(0.08, 0.50, R.y)) * (1.0 - isPool);
-    float treeVar = 0.72 + 0.45 * vnoise(vWorldPos.xz * 0.055 + N.xz * 2.5);
-    vec3 forestRefl = mix(vec3(0.022, 0.068, 0.048), vec3(0.045, 0.105, 0.062), treeVar) * mix(1.0, 0.16, uNightGlow);
     treeReflZone *= (1.0 - beachZone * 0.75);
-    vec3 envRefl = mix(skyRefl, forestRefl, treeReflZone * mix(0.62, 0.18, uRaytrace));
+    vec3 envRefl = skyRefl;
+    if (treeReflZone > 0.005) {
+      float treeVar = 0.72 + 0.45 * vnoise(vWorldPos.xz * 0.055 + N.xz * 2.5);
+      vec3 forestRefl = mix(vec3(0.022, 0.068, 0.048), vec3(0.045, 0.105, 0.062), treeVar) * mix(1.0, 0.16, uNightGlow);
+      envRefl = mix(skyRefl, forestRefl, treeReflZone * mix(0.62, 0.18, uRaytrace));
+    }
 
     // Real-time 3D Planar Reflection sampling (wave-perturbed + vertical night light-column shimmer!)
     float planarCoverage = 0.0;
@@ -856,9 +852,9 @@ const WATER_FRAG = /* glsl */ `
 
     vec3 col = mix(waterBody, envRefl, reflWeight) + sunSpec + nightRefl;
 
-    // 8. Delicate Animated Shoreline Lapping Ripples & Foam Lace (preserved across lake, islands & tributaries!)
-    if (isPool < 0.5) {
-      float foamNoise = fbm3(vWorldPos.xz * 0.22 + vec2(uTime * 0.14, -uTime * 0.11));
+    // 8. Delicate Animated Shoreline Lapping Ripples & Foam Lace (early-out skips open lake interior!)
+    if (isPool < 0.5 && nearDistM < 7.5) {
+      float foamNoise = fbmTex(vWorldPos.xz * 0.22 + vec2(uTime * 0.14, -uTime * 0.11));
       float lapPhase = sin(nearDistM * 2.25 + uTime * 2.25 + foamNoise * 3.6);
       float shoreLine = (1.0 - smoothstep(0.0, mix(2.5, 1.7, isRiver), nearDistM)) * smoothstep(0.28, 0.72, foamNoise + 0.24);
       float lapRibbon = (1.0 - smoothstep(0.3, mix(7.2, 4.2, isRiver), nearDistM)) * smoothstep(0.50, 0.94, lapPhase) * smoothstep(0.32, 0.70, foamNoise + 0.10);
@@ -920,6 +916,8 @@ export function createXinglongWater(bundle: XinglongGeoBundle): DynamicWaterSyst
   const fallbackReflTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
   fallbackReflTex.needsUpdate = true;
 
+  const sharedNoiseTex = getSharedNoiseTexture();
+
   const createWaterMaterial = (
     poolMode: number,
     mapInfo: ShoreMapResult = shoreMap,
@@ -945,6 +943,7 @@ export function createXinglongWater(bundle: XinglongGeoBundle): DynamicWaterSyst
         uShoreBounds: { value: mapInfo.bounds.clone() },
         uShoreMap: { value: mapInfo.texture },
         uReflMap: { value: fallbackReflTex },
+        uNoiseTex: { value: sharedNoiseTex },
         uRaytrace: { value: 0.0 },
         uPoolMode: { value: poolMode },
         uPoolCenter: { value: poolCenter.clone() },

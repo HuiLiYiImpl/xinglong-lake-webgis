@@ -29,9 +29,12 @@ export function localXZToLngLat(x: number, z: number): [number, number] {
   return [LAKE_ORIGIN.lng + x / M_PER_DEG_LNG, LAKE_ORIGIN.lat - z / M_PER_DEG_LAT];
 }
 
-// 64-bit column-major 4x4 matrix multiply to eliminate Float32 precision jitter at tight 1:1 zoom
-function mulMat4F64(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array {
-  const out = new Float64Array(16);
+// 64-bit column-major 4x4 matrix multiply into reusable output buffer (zero per-frame GC!)
+function mulMat4F64(
+  a: ArrayLike<number>,
+  b: ArrayLike<number>,
+  out: Float64Array,
+): Float64Array {
   for (let col = 0; col < 4; col++) {
     const b0 = b[col * 4];
     const b1 = b[col * 4 + 1];
@@ -62,6 +65,10 @@ const _up = new THREE.Vector3();
 const _refUp = new THREE.Vector3();
 const _worldMat = new THREE.Matrix4();
 const _viewMat = new THREE.Matrix4();
+const _mvpF64 = new Float64Array(16);
+const _worldF64 = new Float64Array(16);
+const _projF64 = new Float64Array(16);
+const _syncResult = { targetLocal: _targetPos, cameraDistance: 0 };
 
 // Solve exact pinhole camera position C in local meters from Float64 MVP matrix M:
 // At eye C, M * [C, 1]^T = [0, 0, P_23, 0]^T, so rows {0, 1, 3} satisfy A * C = -b.
@@ -100,7 +107,7 @@ export function syncThreeCamera(
   mapMatrix: ArrayLike<number>,
   camera: THREE.Camera,
 ): { targetLocal: THREE.Vector3; cameraDistance: number } {
-  const mvpF64 = mulMat4F64(mapMatrix, LOCAL_TO_MERCATOR_F64);
+  const mvpF64 = mulMat4F64(mapMatrix, LOCAL_TO_MERCATOR_F64, _mvpF64);
 
   const centerLngLat = map.getCenter();
   const [tx, tz] = lngLatToLocalXZ(centerLngLat.lng, centerLngLat.lat);
@@ -130,18 +137,28 @@ export function syncThreeCamera(
   const backX = -_forward.x;
   const backY = -_forward.y;
   const backZ = -_forward.z;
-  const worldF64 = new Float64Array([
-    _right.x, _right.y, _right.z, 0,
-    _up.x, _up.y, _up.z, 0,
-    backX, backY, backZ, 0,
-    _camPos.x, _camPos.y, _camPos.z, 1,
-  ]);
+  _worldF64[0] = _right.x;
+  _worldF64[1] = _right.y;
+  _worldF64[2] = _right.z;
+  _worldF64[3] = 0;
+  _worldF64[4] = _up.x;
+  _worldF64[5] = _up.y;
+  _worldF64[6] = _up.z;
+  _worldF64[7] = 0;
+  _worldF64[8] = backX;
+  _worldF64[9] = backY;
+  _worldF64[10] = backZ;
+  _worldF64[11] = 0;
+  _worldF64[12] = _camPos.x;
+  _worldF64[13] = _camPos.y;
+  _worldF64[14] = _camPos.z;
+  _worldF64[15] = 1;
 
-  _worldMat.fromArray(worldF64);
+  _worldMat.fromArray(_worldF64);
   _viewMat.copy(_worldMat).invert();
 
   // projectionMatrix = mvp * cameraWorld  =>  projectionMatrix * viewMatrix = mvp exactly!
-  const projF64 = mulMat4F64(mvpF64, worldF64);
+  const projF64 = mulMat4F64(mvpF64, _worldF64, _projF64);
 
   camera.matrixAutoUpdate = false;
   camera.position.copy(_camPos);
@@ -150,5 +167,6 @@ export function syncThreeCamera(
   camera.projectionMatrix.fromArray(projF64);
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 
-  return { targetLocal: _targetPos.clone(), cameraDistance: dist };
+  _syncResult.cameraDistance = dist;
+  return _syncResult;
 }

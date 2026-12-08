@@ -512,28 +512,83 @@ export function createSceneDock(
   }
   const landmarkPool = new Map<string, TagPoolEntry>();
   const droneTagPool = new Map<string, TagPoolEntry>();
-  const placedBoxes: [number, number, number, number][] = [];
+  // Flat reusable AABB buffer [x0, y0, x1, y1, ...] (zero per-frame array allocations!)
+  const placedBoxes = new Float32Array(256);
+  let placedCount = 0;
+  const orderedLabelsBuf: ProjectedLabel[] = [];
+  const sortedTagsBuf: ProjectedDroneTag[] = [];
   const NUDGE = [0, -24, 24, -46, 46];
+  const boundsBuf: [number, number, number, number] = [0, 0, 0, 0];
+
+  let cachedVW = window.innerWidth;
+  let cachedVH = window.innerHeight;
+  window.addEventListener(
+    'resize',
+    () => {
+      cachedVW = window.innerWidth;
+      cachedVH = window.innerHeight;
+    },
+    { passive: true },
+  );
 
   function safeBounds(): [number, number, number, number] {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = cachedVW;
+    const vh = cachedVH;
     const railsOpen = !pureMode && !uiHidden && vw >= 1060;
     const padL = railsOpen ? 348 : 14;
     const padR = railsOpen ? 392 : 60;
     const padTop = uiHidden ? 10 : pureMode ? 72 : 132;
     const padBot = uiHidden ? 10 : 66;
-    return [padL, padTop, vw - padR, vh - padBot];
+    boundsBuf[0] = padL;
+    boundsBuf[1] = padTop;
+    boundsBuf[2] = vw - padR;
+    boundsBuf[3] = vh - padBot;
+    return boundsBuf;
   }
 
-  function updateLabels(labels: ProjectedLabel[]): void {
-    placedBoxes.length = 0;
-    const [minX, minY, maxX, maxY] = safeBounds();
-    const ordered = labels
-      .slice()
-      .sort((a, b) => (LABEL_PRIORITY[a.id] ?? 99) - (LABEL_PRIORITY[b.id] ?? 99));
+  function tryPlaceBox(x0: number, y0: number, x1: number, y1: number): boolean {
+    const limit = placedCount * 4;
+    for (let i = 0; i < limit; i += 4) {
+      if (
+        x0 < placedBoxes[i + 2] &&
+        x1 > placedBoxes[i] &&
+        y0 < placedBoxes[i + 3] &&
+        y1 > placedBoxes[i + 1]
+      ) {
+        return false;
+      }
+    }
+    if (limit + 3 < placedBoxes.length) {
+      placedBoxes[limit] = x0;
+      placedBoxes[limit + 1] = y0;
+      placedBoxes[limit + 2] = x1;
+      placedBoxes[limit + 3] = y1;
+      placedCount += 1;
+    }
+    return true;
+  }
 
-    for (const item of ordered) {
+  const compareLabelPriority = (a: ProjectedLabel, b: ProjectedLabel) =>
+    (LABEL_PRIORITY[a.id] ?? 99) - (LABEL_PRIORITY[b.id] ?? 99);
+
+  const compareDronePriority = (a: ProjectedDroneTag, b: ProjectedDroneTag) => {
+    const pa = (a.missionKind === 'rogue' ? 2 : 0) + (a.selected ? 1 : 0);
+    const pb = (b.missionKind === 'rogue' ? 2 : 0) + (b.selected ? 1 : 0);
+    return pb - pa;
+  };
+
+  function updateLabels(labels: ProjectedLabel[]): void {
+    placedCount = 0;
+    const bounds = safeBounds();
+    const minX = bounds[0], minY = bounds[1], maxX = bounds[2], maxY = bounds[3];
+    if (orderedLabelsBuf.length !== labels.length) {
+      orderedLabelsBuf.length = labels.length;
+      for (let i = 0; i < labels.length; i++) orderedLabelsBuf[i] = labels[i];
+      orderedLabelsBuf.sort(compareLabelPriority);
+    }
+
+    for (let i = 0; i < orderedLabelsBuf.length; i++) {
+      const item = orderedLabelsBuf[i];
       let entry = landmarkPool.get(item.id);
       if (!entry) {
         const el = document.createElement('button');
@@ -560,22 +615,14 @@ export function createSceneDock(
       let finalY = item.y;
       if (labelsVisible && !uiHidden && item.visible) {
         const halfW = entry.width * 0.5 + 4;
-        for (const dy of NUDGE) {
-          const cy = item.y + dy;
+        for (let n = 0; n < NUDGE.length; n++) {
+          const cy = item.y + NUDGE[n];
           const x0 = item.x - halfW;
           const x1 = item.x + halfW;
           const y0 = cy - 24;
           const y1 = cy + 2;
           if (x0 < minX || x1 > maxX || y0 < minY || y1 > maxY) continue;
-          let hit = false;
-          for (const b of placedBoxes) {
-            if (x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]) {
-              hit = true;
-              break;
-            }
-          }
-          if (!hit) {
-            placedBoxes.push([x0, y0, x1, y1]);
+          if (tryPlaceBox(x0, y0, x1, y1)) {
             finalY = cy;
             show = true;
             break;
@@ -601,14 +648,14 @@ export function createSceneDock(
   }
 
   function updateDroneTags(tags: ProjectedDroneTag[]): void {
-    const [minX, minY, maxX, maxY] = safeBounds();
-    const sorted = tags.slice().sort((a, b) => {
-      const pa = (a.missionKind === 'rogue' ? 2 : 0) + (a.selected ? 1 : 0);
-      const pb = (b.missionKind === 'rogue' ? 2 : 0) + (b.selected ? 1 : 0);
-      return pb - pa;
-    });
+    const bounds = safeBounds();
+    const minX = bounds[0], minY = bounds[1], maxX = bounds[2], maxY = bounds[3];
+    sortedTagsBuf.length = tags.length;
+    for (let i = 0; i < tags.length; i++) sortedTagsBuf[i] = tags[i];
+    sortedTagsBuf.sort(compareDronePriority);
 
-    for (const tag of sorted) {
+    for (let i = 0; i < sortedTagsBuf.length; i++) {
+      const tag = sortedTagsBuf[i];
       let entry = droneTagPool.get(tag.id);
       if (!entry) {
         const el = document.createElement('button');
@@ -641,22 +688,14 @@ export function createSceneDock(
       let finalY = tag.y;
       if (!uiHidden && droneLayers.droneTags && tag.visible) {
         const halfW = entry.width * 0.5 + 4;
-        for (const dy of NUDGE) {
-          const cy = tag.y + dy;
+        for (let n = 0; n < NUDGE.length; n++) {
+          const cy = tag.y + NUDGE[n];
           const x0 = tag.x - halfW;
           const x1 = tag.x + halfW;
           const y0 = cy - 24;
           const y1 = cy + 2;
           if (x0 < minX || x1 > maxX || y0 < minY || y1 > maxY) continue;
-          let hit = false;
-          for (const b of placedBoxes) {
-            if (x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]) {
-              hit = true;
-              break;
-            }
-          }
-          if (!hit) {
-            placedBoxes.push([x0, y0, x1, y1]);
+          if (tryPlaceBox(x0, y0, x1, y1)) {
             finalY = cy;
             show = true;
             break;

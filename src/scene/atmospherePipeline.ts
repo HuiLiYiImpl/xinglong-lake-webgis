@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AtmosphereSettings, BasemapMode, SolarState } from '../geo/types';
+import { getSharedNoiseTexture } from './noiseTex';
 
 export interface AtmosphereRenderParams {
   timeSec: number;
@@ -9,6 +10,7 @@ export interface AtmosphereRenderParams {
   pitch: number;
   focusDistance: number;
   settings: AtmosphereSettings;
+  skipDepthRender?: boolean;
 }
 
 const FULLSCREEN_VERT = /* glsl */ `
@@ -101,9 +103,10 @@ const RECONSTRUCT_GLSL = /* glsl */ `
   }
 `;
 
-// Pass C: Half-res Dual-Mode Tyndall (World-Space Volumetric Cloud-Gap Sunbeams + Skyline Crepuscular Rays)
+// Pass C: Low-res Dual-Mode Tyndall (World-Space Volumetric Cloud-Gap Sunbeams + Skyline Crepuscular Rays)
 const TYNDALL_FRAG = /* glsl */ `
   uniform sampler2D uDepthTex;
+  uniform sampler2D uNoiseTex;
   uniform mat4 uViewProj;
   uniform vec3 uCamPos;
   uniform vec3 uCamForward;
@@ -125,37 +128,12 @@ const TYNDALL_FRAG = /* glsl */ `
     return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
   }
 
-  vec2 hash22(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.xx + p3.yz) * p3.zy) * 2.0 - 1.0;
-  }
-
-  float gnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    float va = dot(normalize(hash22(i + vec2(0.0, 0.0)) + 1e-4), f - vec2(0.0, 0.0));
-    float vb = dot(normalize(hash22(i + vec2(1.0, 0.0)) + 1e-4), f - vec2(1.0, 0.0));
-    float vc = dot(normalize(hash22(i + vec2(0.0, 1.0)) + 1e-4), f - vec2(0.0, 1.0));
-    float vd = dot(normalize(hash22(i + vec2(1.0, 1.0)) + 1e-4), f - vec2(1.0, 1.0));
-    return mix(mix(va, vb, u.x), mix(vc, vd, u.x), u.y) * 0.5 + 0.5;
-  }
-
-  // Painterly drifting cloud-gap transmission mask producing distinct diagonal sun shafts
-  // Evaluates in a coordinate frame aligned perpendicular to sunDir so beams have crisp ribbon structure!
-  float sampleCloudGap(vec3 P, vec3 sunDir, float t) {
-    // Project onto sun-orthogonal basis so parallel shafts stay sharp from every camera angle
-    vec3 sunRight = normalize(cross(vec3(0.0, 1.0, 0.0), sunDir));
-    vec3 sunUp = cross(sunDir, sunRight);
+  // Baked seamless noise cloud-gap transmission mask with precomputed sun-orthogonal basis
+  float sampleCloudGap(vec3 P, vec3 sunRight, vec3 sunUp, vec2 drift) {
     vec2 ortho = vec2(dot(P, sunRight), dot(P, sunUp));
-
-    vec2 drift = vec2(t * 0.016, -t * 0.007);
-    // Elongated primary sun-shaft bundles + secondary crisp curtain streaks
-    float macroBreak = gnoise(ortho * vec2(0.00115, 0.00058) + drift);
-    float fineStreak = gnoise(ortho * vec2(0.0029, 0.00072) - drift * 1.15 + vec2(9.3, 4.7));
+    float macroBreak = texture2D(uNoiseTex, ortho * vec2(0.000192, 0.000097) + drift).a;
+    float fineStreak = texture2D(uNoiseTex, ortho * vec2(0.000483, 0.000120) - drift * 1.15 + vec2(0.31, 0.17)).a;
     float shaftBand = macroBreak * 0.62 + fineStreak * 0.42;
-    // High-contrast sculpted shaft bundles so bright ribbons stand out cleanly against calm air gaps
     return pow(smoothstep(0.45, 0.80, shaftBand), 1.55);
   }
 
@@ -199,11 +177,14 @@ const TYNDALL_FRAG = /* glsl */ `
     }
 
     if (tMax > tMin + 15.0) {
-      const int STEPS = 12;
+      const int STEPS = 8;
       float dt = (tMax - tMin) / float(STEPS);
       float cosTheta = dot(rayDir, sunDir);
       // Anisotropic forward scatter + generous side-scatter floor so default North panorama shows clear diagonal beams
       float phase = clamp(hgPhase(cosTheta, 0.56) * 2.1, 0.0, 2.1) + 0.58;
+      vec3 sunRight = normalize(cross(vec3(0.0, 1.0, 0.0), sunDir));
+      vec3 sunUp = cross(sunDir, sunRight);
+      vec2 gapDrift = vec2(uTime * 0.00267, -uTime * 0.00117);
 
       float dayAccum = 0.0;
       float nightUrbanAccum = 0.0;
@@ -214,7 +195,7 @@ const TYNDALL_FRAG = /* glsl */ `
         vec3 P = uCamPos + rayDir * t;
         if (P.y < 0.5 || P.y > 540.0) continue;
 
-        float gap = sampleCloudGap(P, sunDir, uTime);
+        float gap = sampleCloudGap(P, sunRight, sunUp, gapDrift);
 
         // Vertical aerosol density catching sunbeams cleanly from 10m..380m above Xinglong Lake
         float hDens = exp(-max(P.y - 12.0, 0.0) / 240.0) * smoothstep(0.5, 18.0, P.y);
@@ -265,13 +246,13 @@ const TYNDALL_FRAG = /* glsl */ `
         float facingW = smoothstep(-0.02, 0.48, sunFacing) * sunOnFrame * (1.0 - uNightGlow * 0.88);
 
         if (facingW > 0.005) {
-          const int RADIAL_STEPS = 20;
+          const int RADIAL_STEPS = 12;
           vec2 toSun = sunUV - vUv;
           float radDist = length(toSun);
           // Organic cloud-break angular streaks fanning from the sun + real 3D building occluders
           float ang = atan(toSun.y, toSun.x);
-          float streak1 = gnoise(vec2(ang * 5.2 + uTime * 0.025, 1.7));
-          float streak2 = gnoise(vec2(ang * 11.5 - uTime * 0.018, 6.4));
+          float streak1 = texture2D(uNoiseTex, vec2(ang * 0.86 + uTime * 0.0042, 0.28)).a;
+          float streak2 = texture2D(uNoiseTex, vec2(ang * 1.92 - uTime * 0.0030, 0.74)).a;
           float radialCloudBreak = mix(0.32, 1.35, pow(smoothstep(0.32, 0.78, streak1 * 0.65 + streak2 * 0.38), 1.3));
 
           vec2 delta = toSun * (0.78 / float(RADIAL_STEPS));
@@ -287,7 +268,7 @@ const TYNDALL_FRAG = /* glsl */ `
             // Open sky gaps between skyscrapers transmit shafts cleanly while towers carve shadow rays!
             float trans = (1.0 - ds.a) * inBounds;
             radialSum += trans * illumDecay;
-            illumDecay *= 0.925;
+            illumDecay *= 0.885;
           }
 
           radialSum /= float(RADIAL_STEPS);
@@ -388,22 +369,26 @@ const DOF_BLUR_FRAG = /* glsl */ `
       return;
     }
 
-    // Restrained optical bokeh radius (cinematic architectural lens, not heavy toy blur)
-    float maxRadiusPx = mix(2.5, 4.3, highAltW) * clamp(uDofIntensity, 0.0, 1.5);
-    float radius = absCoC * maxRadiusPx;
+    // Restrained optical bokeh radius (precomputed 8-tap Vogel disc — zero runtime sin/cos/sqrt!)
+    float maxRadiusPx = mix(2.2, 3.8, highAltW) * clamp(uDofIntensity, 0.0, 1.5);
+    vec2 radStep = absCoC * maxRadiusPx * uTexelSize;
 
-    vec3 acc = centerCol * 0.35;
-    float wSum = 0.35;
+    vec3 acc = centerCol * 0.38;
+    float wSum = 0.38;
 
-    const float GOLDEN_ANGLE = 2.39996323;
-    const int TAPS = 12;
+    const int TAPS = 8;
+    vec2 vogel[8];
+    vogel[0] = vec2( 0.0906,  0.2330);
+    vogel[1] = vec2(-0.3879, -0.1937);
+    vogel[2] = vec2( 0.5382, -0.1516);
+    vogel[3] = vec2(-0.3871,  0.5364);
+    vogel[4] = vec2(-0.0725, -0.7465);
+    vogel[5] = vec2( 0.6063,  0.5656);
+    vogel[6] = vec2(-0.8768, -0.2091);
+    vogel[7] = vec2( 0.6562, -0.7120);
 
     for (int i = 0; i < TAPS; i++) {
-      float fi = float(i) + 0.5;
-      float r = sqrt(fi / float(TAPS)) * radius;
-      float theta = fi * GOLDEN_ANGLE;
-      vec2 offset = vec2(cos(theta), sin(theta)) * r * uTexelSize;
-      vec2 sUv = clamp(vUv + offset, vec2(0.002), vec2(0.998));
+      vec2 sUv = clamp(vUv + vogel[i] * radStep, vec2(0.002), vec2(0.998));
 
       float sDist;
       float sSky;
@@ -434,6 +419,7 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform sampler2D uDofTex;
   uniform sampler2D uDepthTex;
   uniform sampler2D uTyndallTex;
+  uniform sampler2D uNoiseTex;
   uniform vec3 uCamPos;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
@@ -458,35 +444,6 @@ const COMPOSITE_FRAG = /* glsl */ `
 
   ${RECONSTRUCT_GLSL}
 
-  vec2 skyHash22(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.xx + p3.yz) * p3.zy) * 2.0 - 1.0;
-  }
-
-  float skyNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    float va = dot(normalize(skyHash22(i + vec2(0.0, 0.0)) + 1e-4), f - vec2(0.0, 0.0));
-    float vb = dot(normalize(skyHash22(i + vec2(1.0, 0.0)) + 1e-4), f - vec2(1.0, 0.0));
-    float vc = dot(normalize(skyHash22(i + vec2(0.0, 1.0)) + 1e-4), f - vec2(0.0, 1.0));
-    float vd = dot(normalize(skyHash22(i + vec2(1.0, 1.0)) + 1e-4), f - vec2(1.0, 1.0));
-    return mix(mix(va, vb, u.x), mix(vc, vd, u.x), u.y) * 0.5 + 0.5;
-  }
-
-  float skyFbm3(vec2 p) {
-    float v = 0.0;
-    float a = 0.52;
-    mat2 rot = mat2(0.76, -0.65, 0.65, 0.76);
-    for (int i = 0; i < 3; i++) {
-      v += a * skyNoise(p);
-      p = rot * p * 2.04 + vec2(11.3, 27.7);
-      a *= 0.48;
-    }
-    return v;
-  }
-
   float computeAbsCoC(float dist, float isSky, float highAltW) {
     float f = max(uFocusDist, 45.0);
     float farCoC = smoothstep(f * mix(1.26, 1.32, highAltW), f * mix(2.75, 2.95, highAltW), dist);
@@ -505,23 +462,25 @@ const COMPOSITE_FRAG = /* glsl */ `
 
     float highAltW = smoothstep(17.35, 15.15, uZoom);
 
-    // 1. Sample crisp full-res backbuffer & depth-protected half-res bokeh
+    // 1. Sample crisp full-res backbuffer & optional depth-protected low-res bokeh
     vec3 sharpSrgb = texture2D(uColorTex, vUv).rgb;
-    vec4 dofSample = texture2D(uDofTex, vUv);
+    vec3 col = pow(max(sharpSrgb, vec3(0.0)), vec3(2.2));
+    if (uDofIntensity > 0.005) {
+      vec4 dofSample = texture2D(uDofTex, vUv);
+      float fullCoC = computeAbsCoC(dist, isSky, highAltW);
+      float coc = mix(fullCoC, min(fullCoC, dofSample.a), 0.35);
+      float dofBlend = clamp(smoothstep(0.05, 0.82, coc) * clamp(uDofIntensity, 0.0, 1.5), 0.0, 0.92);
+      if (dofBlend > 0.004) {
+        vec3 dofLin = pow(max(dofSample.rgb, vec3(0.0)), vec3(2.2));
+        col = mix(col, dofLin, dofBlend);
+      }
+    }
 
-    vec3 sharpLin = pow(max(sharpSrgb, vec3(0.0)), vec3(2.2));
-    vec3 dofLin   = pow(max(dofSample.rgb, vec3(0.0)), vec3(2.2));
+    // Precompute shared linear sky/sun colors once per pixel
+    vec3 horizonLin = pow(max(uSkyHorizon, vec3(0.0)), vec3(2.2));
+    vec3 sunLin = pow(max(uSunColor, vec3(0.0)), vec3(2.2));
 
-    float fullCoC = computeAbsCoC(dist, isSky, highAltW);
-    // Use min-biased CoC blend near sharp foreground silhouettes to avoid any blur bleed
-    float coc = mix(fullCoC, min(fullCoC, dofSample.a), 0.35);
-    float dofBlend = smoothstep(0.05, 0.82, coc) * clamp(uDofIntensity, 0.0, 1.5);
-    dofBlend = clamp(dofBlend, 0.0, 0.92);
-
-    vec3 col = mix(sharpLin, dofLin, dofBlend);
-
-    // 1.5 Infinite-Distance Curved-Ceiling Procedural Sky-Dome Clouds (Cumulus + High Cirrus)
-    //     Renders strictly on sky pixels (never far-plane clipped at any zoom 12.6..20.5) before horizon fog & Tyndall!
+    // 1.5 Infinite-Distance Curved-Ceiling Procedural Sky-Dome Clouds (4-tap baked LUT vs 16 runtime octaves!)
     vec3 sunDir = normalize(uSunDir);
     float sunDot = max(dot(rayDir, sunDir), 0.0);
     float mieWarm = pow(sunDot, 5.0);
@@ -529,34 +488,31 @@ const COMPOSITE_FRAG = /* glsl */ `
     if (isSky > 0.005 && uCloudIntensity > 0.005 && rayDir.y > -0.005) {
       float skyElev = max(rayDir.y, 0.0);
       vec2 skyP = rayDir.xz / (skyElev + 0.155);
-      vec2 drift1 = vec2(uTime * 0.0065, -uTime * 0.0032);
-      vec2 drift2 = vec2(uTime * 0.0038, -uTime * 0.0020);
+      vec2 drift1 = vec2(uTime * 0.00162, -uTime * 0.00080);
+      vec2 drift2 = vec2(uTime * 0.00095, -uTime * 0.00050);
 
       // Layer 1: puffy domain-warped sky cumulus with directional sun-offset self-shadow
-      vec2 p1 = skyP * 0.42 + drift1;
-      vec2 w1 = vec2(
-        skyFbm3(p1 * 0.85 + vec2(3.1, 7.4)),
-        skyFbm3(p1 * 0.85 + vec2(12.6, 4.9))
-      ) - 0.5;
-      float c1 = skyFbm3(p1 + w1 * 1.15);
-      float cDetail = skyNoise(p1 * 3.1 - w1 * 0.65);
+      vec2 p1 = skyP * 0.105 + drift1;
+      vec2 w1 = texture2D(uNoiseTex, p1 * 0.85 + vec2(0.19, 0.46)).rg - 0.5;
+      vec2 p1w = p1 + w1 * 0.285;
+      vec4 cSample = texture2D(uNoiseTex, p1w);
+      float c1 = cSample.r;
+      float cDetail = texture2D(uNoiseTex, p1 * 2.05 - w1 * 0.16).a;
       float cumu = smoothstep(0.46, 0.80, c1 * 0.78 + cDetail * 0.24);
 
-      vec2 sunOff = normalize(sunDir.xz + vec2(1e-4)) * 0.14;
-      float cSun = skyFbm3(p1 + w1 * 1.15 + sunOff);
+      vec2 sunOff = normalize(sunDir.xz + vec2(1e-4)) * 0.035;
+      float cSun = texture2D(uNoiseTex, p1w + sunOff).r;
       float lit = clamp((c1 - cSun) * 2.8 + 0.52, 0.0, 1.0);
 
       // Layer 2: delicate stretched high-altitude cirrus wisps
-      vec2 p2 = skyP * vec2(0.18, 0.52) + drift2 + vec2(6.5, 2.1);
-      float cir = smoothstep(0.54, 0.86, skyFbm3(p2)) * 0.36;
+      vec2 p2 = skyP * vec2(0.045, 0.13) + drift2 + vec2(0.41, 0.13);
+      float cir = smoothstep(0.54, 0.86, texture2D(uNoiseTex, p2).g) * 0.36;
 
       float horizonFade = smoothstep(0.0, 0.075, skyElev) * (1.0 - smoothstep(0.68, 0.98, skyElev) * 0.35);
       float cloudCov = clamp((cumu * 0.78 + cir * (1.0 - cumu * 0.6)) * horizonFade * clamp(uCloudIntensity, 0.0, 1.5), 0.0, 0.88);
 
       if (cloudCov > 0.004) {
-        vec3 horizonLin = pow(max(uSkyHorizon, vec3(0.0)), vec3(2.2));
-        vec3 sunLin = pow(max(uSunColor, vec3(0.0)), vec3(2.2));
-        float silver = pow(sunDot, 5.0) * (1.0 - cumu * 0.48) * (1.0 - uNightGlow * 0.88);
+        float silver = mieWarm * (1.0 - cumu * 0.48) * (1.0 - uNightGlow * 0.88);
 
         vec3 dayBase = vec3(0.38, 0.49, 0.66);
         vec3 dayTop  = vec3(0.96, 0.95, 0.92);
@@ -609,10 +565,7 @@ const COMPOSITE_FRAG = /* glsl */ `
       // Ensure the immediate horizon line blends continuously across isSky 0 -> 1
       fogFactor = max(fogFactor, horizonProximity * 0.42 * altDensity * min(1.0, uFogIntensity) * smoothstep(2600.0, 9000.0, dist));
 
-      // Basemap-aware & solar-aware aerial fog color (in linear space!)
-      vec3 horizonLin = pow(max(uSkyHorizon, vec3(0.0)), vec3(2.2));
-      vec3 sunLin     = pow(max(uSunColor, vec3(0.0)), vec3(2.2));
-
+      // Basemap-aware & solar-aware aerial fog color (reuses precomputed linear colors!)
       vec3 dayFog = mix(horizonLin, vec3(0.62, 0.76, 0.88), 0.34);
       vec3 satFog = mix(horizonLin, vec3(0.42, 0.58, 0.74), 0.40);
       dayFog = mix(dayFog, satFog, uSatBasemap);
@@ -639,11 +592,11 @@ const COMPOSITE_FRAG = /* glsl */ `
     }
 
     // 3. Dual-Mode Tyndall Shafts + Soft Sunward Mie Atmospheric Halo (with white-roof highlight guard!)
-    vec3 shafts = texture2D(uTyndallTex, vUv).rgb;
     if (uTyndallIntensity > 0.005) {
+      vec3 shafts = texture2D(uTyndallTex, vUv).rgb;
       float horizonProximity = exp(-abs(rayDir.y - max(sunDir.y * 0.32, 0.02)) * 3.8);
       float sunHalo = pow(sunDot, 8.0) * 0.16 + pow(sunDot, 32.0) * 0.28;
-      vec3 haloCol = pow(max(uSunColor, vec3(0.0)), vec3(2.2))
+      vec3 haloCol = sunLin
         * sunHalo
         * horizonProximity
         * mix(0.40, 1.05, uGoldenW)
@@ -711,6 +664,7 @@ export class AtmospherePipeline {
   private lastBufW = 0;
   private lastBufH = 0;
   private sceneCopyInitialized = false;
+  private depthInitialized = false;
 
   constructor(renderer: THREE.WebGLRenderer) {
     const gl = renderer.getContext();
@@ -786,9 +740,12 @@ export class AtmospherePipeline {
       toneMapped: false,
     });
 
+    const sharedNoiseTex = getSharedNoiseTexture();
+
     this.tyndallMat = new THREE.ShaderMaterial({
       uniforms: {
         uDepthTex: { value: this.depthRT.texture },
+        uNoiseTex: { value: sharedNoiseTex },
         uViewProj: { value: new THREE.Matrix4() },
         uFarOrigin: { value: new THREE.Vector4() },
         uFarDX: { value: new THREE.Vector4() },
@@ -851,6 +808,7 @@ export class AtmospherePipeline {
         uDofTex: { value: this.dofRT.texture },
         uDepthTex: { value: this.depthRT.texture },
         uTyndallTex: { value: this.tyndallRT.texture },
+        uNoiseTex: { value: sharedNoiseTex },
         uFarOrigin: { value: new THREE.Vector4() },
         uFarDX: { value: new THREE.Vector4() },
         uFarDY: { value: new THREE.Vector4() },
@@ -895,19 +853,20 @@ export class AtmospherePipeline {
 
     this.sceneCopyRT.setSize(bufW, bufH);
     this.sceneCopyInitialized = false;
+    this.depthInitialized = false;
 
-    const dw = Math.max(320, Math.min(960, Math.round(bufW * 0.5)));
-    const dh = Math.max(200, Math.min(600, Math.round(bufH * 0.5)));
+    const dw = Math.max(280, Math.min(640, Math.round(bufW * 0.35)));
+    const dh = Math.max(175, Math.min(400, Math.round(bufH * 0.35)));
     this.depthRT.setSize(dw, dh);
 
-    const tw = Math.max(320, Math.min(800, Math.round(bufW * 0.5)));
-    const th = Math.max(200, Math.min(500, Math.round(bufH * 0.5)));
+    const tw = Math.max(240, Math.min(540, Math.round(bufW * 0.33)));
+    const th = Math.max(150, Math.min(340, Math.round(bufH * 0.33)));
     this.tyndallRT.setSize(tw, th);
     this.tyndallBlurRT.setSize(tw, th);
     this.tyndallTexel.set(1 / tw, 1 / th);
 
-    const bw = Math.max(384, Math.min(1152, Math.round(bufW * 0.6)));
-    const bh = Math.max(240, Math.min(720, Math.round(bufH * 0.6)));
+    const bw = Math.max(320, Math.min(768, Math.round(bufW * 0.42)));
+    const bh = Math.max(200, Math.min(480, Math.round(bufH * 0.42)));
     this.dofRT.setSize(bw, bh);
     this.dofTexel.set(1 / bw, 1 / bh);
     this.dofMat.uniforms.uTexelSize.value.copy(this.dofTexel);
@@ -924,7 +883,17 @@ export class AtmospherePipeline {
     beforeDepthPass?: () => void,
     afterDepthPass?: () => void,
   ): void {
-    if (!params.settings.enabled || bufW <= 0 || bufH <= 0) return;
+    const s = params.settings;
+    if (!s.enabled || bufW <= 0 || bufH <= 0) return;
+    // Skip full-res MSAA copyTexSubImage2D & all atmosphere passes when every effect slider is at 0
+    if (
+      s.fogIntensity <= 0.005 &&
+      s.cloudIntensity <= 0.005 &&
+      s.dofIntensity <= 0.005 &&
+      s.tyndallIntensity <= 0.005
+    ) {
+      return;
+    }
     this.ensureSize(bufW, bufH);
 
     const prevFBO = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
@@ -976,20 +945,23 @@ export class AtmospherePipeline {
     const isDark = basemap === 'dark' ? 1.0 : 0.0;
     const isSat = basemap === 'satellite' ? 1.0 : 0.0;
 
-    // 3. Pass A: Half-res 3D linear distance & skyline occluder pass
-    const prevOverride = scene.overrideMaterial;
-    this.depthOverrideMat.uniforms.uCamPos.value.copy(camera.position);
+    // 3. Pass A: Low-res 3D linear distance & skyline occluder pass (reused when camera is stationary!)
+    if (!params.skipDepthRender || !this.depthInitialized) {
+      const prevOverride = scene.overrideMaterial;
+      this.depthOverrideMat.uniforms.uCamPos.value.copy(camera.position);
 
-    beforeDepthPass?.();
-    renderer.shadowMap.autoUpdate = false;
-    scene.overrideMaterial = this.depthOverrideMat;
-    renderer.resetState();
-    renderer.setRenderTarget(this.depthRT);
-    renderer.setClearColor(0x000000, 0);
-    renderer.clear(true, true, false);
-    renderer.render(scene, camera);
-    scene.overrideMaterial = prevOverride;
-    afterDepthPass?.();
+      beforeDepthPass?.();
+      renderer.shadowMap.autoUpdate = false;
+      scene.overrideMaterial = this.depthOverrideMat;
+      renderer.resetState();
+      renderer.setRenderTarget(this.depthRT);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear(true, true, false);
+      renderer.render(scene, camera);
+      scene.overrideMaterial = prevOverride;
+      afterDepthPass?.();
+      this.depthInitialized = true;
+    }
 
     // 4. Pass C: Dual-Mode Tyndall (Volumetric Cloud-Gap Sunbeams + Skyline Crepuscular Rays) + Smooth Blur
     if (settings.tyndallIntensity > 0.005) {
@@ -1033,20 +1005,22 @@ export class AtmospherePipeline {
       renderer.clear(true, false, false);
     }
 
-    // 5. Pass D1: 60% Resolution Depth-Protected Auto-Focus Bokeh Blur
-    const du = this.dofMat.uniforms;
-    du.uFarOrigin.value.copy(this.farOrigin);
-    du.uFarDX.value.copy(this.farDX);
-    du.uFarDY.value.copy(this.farDY);
-    du.uCamPos.value.copy(camera.position);
-    du.uFocusDist.value = focusDistance;
-    du.uZoom.value = zoom;
-    du.uDofIntensity.value = settings.dofIntensity;
+    // 5. Pass D1: 42% Resolution Depth-Protected Auto-Focus Bokeh Blur (skipped when dofIntensity == 0!)
+    if (settings.dofIntensity > 0.005) {
+      const du = this.dofMat.uniforms;
+      du.uFarOrigin.value.copy(this.farOrigin);
+      du.uFarDX.value.copy(this.farDX);
+      du.uFarDY.value.copy(this.farDY);
+      du.uCamPos.value.copy(camera.position);
+      du.uFocusDist.value = focusDistance;
+      du.uZoom.value = zoom;
+      du.uDofIntensity.value = settings.dofIntensity;
 
-    this.quadMesh.material = this.dofMat;
-    renderer.setRenderTarget(this.dofRT);
-    renderer.clear(true, false, false);
-    renderer.render(this.quadScene, this.quadCam);
+      this.quadMesh.material = this.dofMat;
+      renderer.setRenderTarget(this.dofRT);
+      renderer.clear(true, false, false);
+      renderer.render(this.quadScene, this.quadCam);
+    }
 
     // 6. Pass D2: Full-Screen Unified Composite straight onto MapLibre's live framebuffer
     renderer.setRenderTarget(null);

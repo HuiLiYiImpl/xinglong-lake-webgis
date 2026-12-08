@@ -68,12 +68,30 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
   private startTime = performance.now();
   private modelsLoaded = false;
 
-  // On-demand 4096 shadow map caching (saves ~35-50% GPU when camera/sun is stationary!)
+  // On-demand 2048 shadow map caching + interaction throttling
   private shadowDirty = true;
+  private shadowPendingSettle = false;
   private lastShadowTargetX = Number.NaN;
   private lastShadowTargetZ = Number.NaN;
   private lastShadowExtent = Number.NaN;
   private lastShadowTime = -1;
+
+  // Frame-cadence caches for planar reflection & atmosphere depth passes
+  private frameCounter = 0;
+  private reflDirty = true;
+  private reflPendingSettle = false;
+  private depthDirty = true;
+  private lastReflFrame = -100;
+  private lastDepthFrame = -100;
+  private lastCamX = Number.NaN;
+  private lastCamY = Number.NaN;
+  private lastCamZ = Number.NaN;
+  private lastTargetX = Number.NaN;
+  private lastTargetZ = Number.NaN;
+  private lastBufW = 0;
+  private lastBufH = 0;
+  private cachedClientW = 0;
+  private cachedClientH = 0;
 
   // Background-tab render pause & zero-allocation label projection buffers
   private visibilityBound = false;
@@ -81,6 +99,14 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     if (!document.hidden) {
       this.map?.triggerRepaint();
     }
+  };
+  private readonly onMapResize = () => {
+    if (!this.map) return;
+    const canvas = this.map.getCanvas();
+    this.cachedClientW = canvas.clientWidth;
+    this.cachedClientH = canvas.clientHeight;
+    this.reflDirty = true;
+    this.depthDirty = true;
   };
   private readonly projVec = new THREE.Vector3();
   private readonly projectedLabels: ProjectedLabel[] = [];
@@ -114,13 +140,13 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera();
 
-    // Primary Chengdu Sun DirectionalLight with dynamic camera-focused PCFSoft shadows (4096 in Raytrace mode!)
+    // Primary Chengdu Sun DirectionalLight with dynamic camera-focused PCFSoft shadows (2048 balanced vs 4096)
     this.sunLight = new THREE.DirectionalLight(0xfff1dc, 2.4);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(4096, 4096);
-    this.sunLight.shadow.radius = 3.2;
-    this.sunLight.shadow.bias = -0.00028;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.radius = 2.4;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.03;
     this.sunLight.shadow.camera.near = 20;
     this.sunLight.shadow.camera.far = 3600;
     this.scene.add(this.sunLight);
@@ -192,7 +218,13 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
       if (!this.visibilityBound) {
         this.visibilityBound = true;
         document.addEventListener('visibilitychange', this.onVisibilityChange);
+        map.on('resize', this.onMapResize);
       }
+      const initCanvas = map.getCanvas();
+      this.cachedClientW = initCanvas.clientWidth;
+      this.cachedClientH = initCanvas.clientHeight;
+      this.reflDirty = true;
+      this.depthDirty = true;
 
       this.skyEnv?.dispose();
       this.skyEnv = new ProceduralSkyEnv(this.renderer);
@@ -257,6 +289,8 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     );
 
     this.shadowDirty = true;
+    this.reflDirty = true;
+    this.depthDirty = true;
     this.applySolarAndTheme(false);
     this.onLandmarksLoaded?.();
     this.map?.triggerRepaint();
@@ -265,6 +299,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
   setSolar(solar: SolarState): void {
     this.solar = solar;
     this.shadowDirty = true;
+    this.reflDirty = true;
     this.applySolarAndTheme(false);
     this.map?.triggerRepaint();
   }
@@ -272,6 +307,8 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
   setBasemap(basemap: BasemapMode): void {
     this.basemap = basemap;
     this.shadowDirty = true;
+    this.reflDirty = true;
+    this.depthDirty = true;
     this.contextWorld?.updateTheme(this.solar, this.basemap);
     this.map?.triggerRepaint();
   }
@@ -280,16 +317,17 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     if (this.raytraceEnabled === enabled) return;
     this.raytraceEnabled = enabled;
     this.shadowDirty = true;
+    this.reflDirty = true;
 
-    const targetSize = enabled ? 4096 : 2048;
+    const targetSize = enabled ? 2048 : 1024;
     if (this.sunLight.shadow.mapSize.x !== targetSize) {
       this.sunLight.shadow.mapSize.set(targetSize, targetSize);
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
-    this.sunLight.shadow.radius = enabled ? 3.2 : 2.0;
-    this.sunLight.shadow.bias = enabled ? -0.00028 : -0.00045;
-    this.sunLight.shadow.normalBias = enabled ? 0.025 : 0.035;
+    this.sunLight.shadow.radius = enabled ? 2.4 : 1.8;
+    this.sunLight.shadow.bias = enabled ? -0.00035 : -0.00055;
+    this.sunLight.shadow.normalBias = enabled ? 0.03 : 0.045;
 
     this.contextWorld?.setRaytraceMode(enabled);
     if (this.raytracePipeline) {
@@ -303,7 +341,11 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
   }
 
   setAtmosphere(partial: Partial<AtmosphereSettings>): void {
+    const wasEnabled = this.atmosphereSettings.enabled;
     this.atmosphereSettings = { ...this.atmosphereSettings, ...partial };
+    if (!wasEnabled && this.atmosphereSettings.enabled) {
+      this.depthDirty = true;
+    }
     this.map?.triggerRepaint();
   }
 
@@ -388,19 +430,49 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     const timeSec = (nowMs - this.startTime) * 0.001;
     const zoom = this.map.getZoom();
     const pitch = this.map.getPitch();
+    this.frameCounter += 1;
 
-    // Dynamic target-focused shadow frustum with on-demand caching:
-    // Re-renders the 4096 shadow map ONLY when camera frustum shifts, solar/raytrace state changes,
-    // or at ~12Hz in close-up zoom (zoom >= 16.5) for moving cars/boats!
+    if (bufW !== this.lastBufW || bufH !== this.lastBufH) {
+      this.lastBufW = bufW;
+      this.lastBufH = bufH;
+      this.reflDirty = true;
+      this.depthDirty = true;
+      const canvas = this.map.getCanvas();
+      this.cachedClientW = canvas.clientWidth;
+      this.cachedClientH = canvas.clientHeight;
+    }
+
+    const camMoved =
+      !Number.isFinite(this.lastCamX) ||
+      Math.abs(this.camera.position.x - this.lastCamX) > 0.08 ||
+      Math.abs(this.camera.position.y - this.lastCamY) > 0.08 ||
+      Math.abs(this.camera.position.z - this.lastCamZ) > 0.08 ||
+      Math.abs(targetLocal.x - this.lastTargetX) > 0.08 ||
+      Math.abs(targetLocal.z - this.lastTargetZ) > 0.08;
+    this.lastCamX = this.camera.position.x;
+    this.lastCamY = this.camera.position.y;
+    this.lastCamZ = this.camera.position.z;
+    this.lastTargetX = targetLocal.x;
+    this.lastTargetZ = targetLocal.z;
+
+    // Dynamic target-focused 2048 shadow frustum with on-demand caching + interaction throttling:
+    // Re-renders immediately on state change or camera settle, throttled to ~9Hz during active pan/zoom,
+    // and ~4.5Hz in close-up zoom (zoom >= 16.5) for moving cars/boats.
     const halfExtent = Math.max(130, Math.min(2200, cameraDistance * 0.72));
     const frustumMoved =
       !Number.isFinite(this.lastShadowTargetX) ||
       Math.hypot(targetLocal.x - this.lastShadowTargetX, targetLocal.z - this.lastShadowTargetZ) >
-        Math.max(2.0, halfExtent * 0.008) ||
-      Math.abs(halfExtent - this.lastShadowExtent) > Math.max(2.0, halfExtent * 0.01);
-    const closeDynamicTick = zoom >= 16.5 && timeSec - this.lastShadowTime > 0.085;
+        Math.max(3.5, halfExtent * 0.012) ||
+      Math.abs(halfExtent - this.lastShadowExtent) > Math.max(3.5, halfExtent * 0.016);
+    const shadowElapsed = timeSec - this.lastShadowTime;
+    const movingShadowDue = frustumMoved && shadowElapsed > 0.11;
+    if (frustumMoved && !movingShadowDue) {
+      this.shadowPendingSettle = true;
+    }
+    const settleShadowDue = !camMoved && this.shadowPendingSettle;
+    const closeDynamicTick = !camMoved && zoom >= 16.5 && shadowElapsed > 0.22;
 
-    if (this.shadowDirty || frustumMoved || closeDynamicTick) {
+    if (this.shadowDirty || movingShadowDue || settleShadowDue || closeDynamicTick) {
       const sunDist = Math.max(700, halfExtent * 1.45);
       const [sx, sy, sz] = this.solar.sunDir;
 
@@ -423,6 +495,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
 
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowDirty = false;
+      this.shadowPendingSettle = false;
       this.lastShadowTargetX = targetLocal.x;
       this.lastShadowTargetZ = targetLocal.z;
       this.lastShadowExtent = halfExtent;
@@ -445,28 +518,43 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     );
 
     // Pass 1 (Raytrace Mode): Real-Time 3D Planar Water Mirror Reflection across y = WATER_LEVEL_Y
+    // Cadence optimization: every 2nd frame while dragging (with immediate snap on settle),
+    // every 4th frame when camera is stationary (~75% GPU savings on idle views!).
     if (this.raytraceEnabled && this.raytracePipeline && bufW > 0 && bufH > 0) {
-      this.raytracePipeline.renderPlanarReflection(
-        this.renderer,
-        gl,
-        this.scene,
-        this.camera,
-        WATER_LEVEL_Y,
-        bufW,
-        bufH,
-        () => {
-          this.water.group.visible = false;
-          this.contextWorld?.setReflectionPassMode(true);
-          this.atmosphereWorld?.setReflectionPassMode(true);
-          this.droneWorld?.setReflectionPassMode(true);
-        },
-        () => {
-          this.water.group.visible = true;
-          this.contextWorld?.setReflectionPassMode(false);
-          this.atmosphereWorld?.setReflectionPassMode(false);
-          this.droneWorld?.setReflectionPassMode(false);
-        },
-      );
+      const sinceRefl = this.frameCounter - this.lastReflFrame;
+      const shouldUpdateRefl =
+        this.reflDirty ||
+        (!camMoved && this.reflPendingSettle) ||
+        (camMoved ? sinceRefl >= 2 : sinceRefl >= 4);
+
+      if (shouldUpdateRefl) {
+        this.raytracePipeline.renderPlanarReflection(
+          this.renderer,
+          gl,
+          this.scene,
+          this.camera,
+          WATER_LEVEL_Y,
+          bufW,
+          bufH,
+          () => {
+            this.water.group.visible = false;
+            this.contextWorld?.setReflectionPassMode(true);
+            this.atmosphereWorld?.setReflectionPassMode(true);
+            this.droneWorld?.setReflectionPassMode(true);
+          },
+          () => {
+            this.water.group.visible = true;
+            this.contextWorld?.setReflectionPassMode(false);
+            this.atmosphereWorld?.setReflectionPassMode(false);
+            this.droneWorld?.setReflectionPassMode(false);
+          },
+        );
+        this.reflDirty = false;
+        this.reflPendingSettle = false;
+        this.lastReflFrame = this.frameCounter;
+      } else if (camMoved) {
+        this.reflPendingSettle = true;
+      }
       this.water.setReflection(this.raytracePipeline.reflectionTexture, true);
     }
 
@@ -475,7 +563,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
     this.renderer.render(this.scene, this.camera);
 
     // Pass 3 (Raytrace Mode at Golden Sunset / Blue Hour / Night): Selective Quarter-Res HDR Additive Bloom
-    // Keep foliage visible so forest canopies properly occlude greenway lights & windows behind trees!
+    // Keep tree canopies visible to occlude greenway lights & windows behind trees, skip dark shrubs/trunks/turf!
     if (this.raytraceEnabled && this.raytracePipeline && bufW > 0 && bufH > 0) {
       const g = this.solar.nightGlow;
       const goldenW = Math.max(0, 1 - Math.abs(this.solar.altitudeDeg - 10) / 14) * (1 - g);
@@ -494,6 +582,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
           bloomIntensity,
           () => {
             this.water.group.visible = false;
+            this.contextWorld?.setBloomPassMode(true);
             if (this.atmosphereWorld) {
               prevAtmoVis = this.atmosphereWorld.group.visible;
               this.atmosphereWorld.group.visible = false;
@@ -501,6 +590,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
           },
           () => {
             this.water.group.visible = true;
+            this.contextWorld?.setBloomPassMode(false);
             if (this.atmosphereWorld) {
               this.atmosphereWorld.group.visible = prevAtmoVis;
             }
@@ -509,8 +599,11 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
       }
     }
 
-    // Pass 4 (Decoupled from Raytrace): Unified Half-Res Atmospheric Fog, Dual-Mode Tyndall & Depth-Aware DoF
+    // Pass 4 (Decoupled from Raytrace): Unified Low-Res Atmospheric Fog, Dual-Mode Tyndall & Depth-Aware DoF
+    // Reuse static 3D depthRT when camera is stationary (refresh every 12 frames or immediately on move/change)
     if (this.atmosphereSettings.enabled && this.atmospherePipeline && bufW > 0 && bufH > 0) {
+      const needDepth =
+        this.depthDirty || camMoved || this.frameCounter - this.lastDepthFrame >= 12;
       let prevAtmoVis = false;
       this.atmospherePipeline.render(
         this.renderer,
@@ -527,6 +620,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
           pitch,
           focusDistance: cameraDistance,
           settings: this.atmosphereSettings,
+          skipDepthRender: !needDepth,
         },
         () => {
           this.water.group.visible = false;
@@ -546,13 +640,16 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
           }
         },
       );
+      if (needDepth) {
+        this.depthDirty = false;
+        this.lastDepthFrame = this.frameCounter;
+      }
     }
 
-    // Project minimalist 3D landmark name tags to screen space (zero per-frame allocations!)
+    // Project minimalist 3D landmark name tags & drone tags using cached viewport size (zero layout reads!)
+    const viewW = this.cachedClientW || this.map.getCanvas().clientWidth;
+    const viewH = this.cachedClientH || this.map.getCanvas().clientHeight;
     if (this.onLabelsUpdate) {
-      const canvas = this.map.getCanvas();
-      const w = canvas.clientWidth;
-      const h = canvas.clientHeight;
       for (let i = 0; i < this.labelAnchors.length; i++) {
         const a = this.labelAnchors[i];
         const out = this.projectedLabels[i];
@@ -564,19 +661,14 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
           this.projVec.x <= 1.05 &&
           this.projVec.y >= -1.05 &&
           this.projVec.y <= 1.05;
-        out.x = (this.projVec.x * 0.5 + 0.5) * w;
-        out.y = (-this.projVec.y * 0.5 + 0.5) * h;
+        out.x = (this.projVec.x * 0.5 + 0.5) * viewW;
+        out.y = (-this.projVec.y * 0.5 + 0.5) * viewH;
       }
       this.onLabelsUpdate(this.projectedLabels);
     }
 
     if (this.droneWorld && this.onDroneTagsUpdate) {
-      const canvas = this.map.getCanvas();
-      const tags = this.droneWorld.projectDroneTags(
-        this.camera,
-        canvas.clientWidth,
-        canvas.clientHeight,
-      );
+      const tags = this.droneWorld.projectDroneTags(this.camera, viewW, viewH);
       this.onDroneTagsUpdate(tags);
     }
 
@@ -593,6 +685,7 @@ export class XinglongThreeLayer implements maplibregl.CustomLayerInterface {
   destroy(): void {
     if (this.visibilityBound) {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
+      this.map?.off('resize', this.onMapResize);
       this.visibilityBound = false;
     }
     this.skyEnv?.dispose();

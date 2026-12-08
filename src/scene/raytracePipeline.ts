@@ -231,14 +231,14 @@ export class RealTimeRaytracePipeline {
     this.lastBufW = bufW;
     this.lastBufH = bufH;
 
-    // Crisp ~55% resolution reflection RT (fast 60fps yet sharp architectural skyline reflections)
-    const rw = Math.max(480, Math.min(1024, Math.round(bufW * 0.55)));
-    const rh = Math.max(300, Math.min(640, Math.round(bufH * 0.55)));
+    // ~38% resolution reflection RT (wave-perturbed + 4-tap shimmer makes 680x425 indistinguishable while halving fillrate)
+    const rw = Math.max(360, Math.min(680, Math.round(bufW * 0.38)));
+    const rh = Math.max(225, Math.min(425, Math.round(bufH * 0.38)));
     this.reflRT.setSize(rw, rh);
 
-    // Quarter-res bloom RTs for wide velvety glow at <0.5 ms cost
-    const bw = Math.max(240, Math.min(480, Math.round(bufW * 0.25)));
-    const bh = Math.max(150, Math.min(300, Math.round(bufH * 0.25)));
+    // ~20% res bloom RTs for wide velvety glow at minimal fillrate cost
+    const bw = Math.max(200, Math.min(384, Math.round(bufW * 0.20)));
+    const bh = Math.max(125, Math.min(240, Math.round(bufH * 0.20)));
     this.bloomSceneRT.setSize(bw, bh);
     this.bloomPingRT.setSize(bw, bh);
     this.bloomPongRT.setSize(bw, bh);

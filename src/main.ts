@@ -126,6 +126,7 @@ async function bootstrap(): Promise<void> {
     maxPitch: 80,
     minZoom: 12.6,
     maxZoom: 20.5,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
     canvasContextAttributes: { antialias: true },
     attributionControl: { compact: true },
   });
@@ -137,10 +138,24 @@ async function bootstrap(): Promise<void> {
   const droneEngine = new DroneSimulationEngine();
   let trackingDroneId: string | null = null;
   let lastTrackFrameMs = performance.now();
+  let followCamRafId = 0;
 
   const stopTracking = () => {
     if (!trackingDroneId) return;
     trackingDroneId = null;
+    if (followCamRafId) {
+      cancelAnimationFrame(followCamRafId);
+      followCamRafId = 0;
+    }
+    syncDashboard();
+  };
+
+  const startFollowCam = (droneId: string) => {
+    trackingDroneId = droneId;
+    lastTrackFrameMs = performance.now();
+    if (!followCamRafId) {
+      followCamRafId = requestAnimationFrame(stepFollowCam);
+    }
     syncDashboard();
   };
 
@@ -173,8 +188,7 @@ async function bootstrap(): Promise<void> {
     if (enableTrack) {
       map.once('moveend', () => {
         if (droneEngine.getSelectedDroneId() === droneId) {
-          trackingDroneId = droneId;
-          syncDashboard();
+          startFollowCam(droneId);
         }
       });
     }
@@ -333,12 +347,14 @@ async function bootstrap(): Promise<void> {
     dashboard.update(droneEngine.getSnapshot(), trackingDroneId);
   }
 
-  // Smooth Follow-Cam loop & 5Hz telemetry dashboard refresh
+  // On-demand Follow-Cam loop (runs rAF ONLY while actively tracking a drone) & 2Hz telemetry refresh
   const stepFollowCam = () => {
+    followCamRafId = 0;
+    if (!trackingDroneId) return;
     const now = performance.now();
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTrackFrameMs) * 0.001));
     lastTrackFrameMs = now;
-    if (trackingDroneId && !document.hidden) {
+    if (!document.hidden) {
       const pos = droneEngine.getDronePosition(trackingDroneId);
       if (pos) {
         const [tx, ty] = localXZToLngLat(pos[0], pos[2]);
@@ -347,14 +363,14 @@ async function bootstrap(): Promise<void> {
         map.jumpTo({ center: [cur.lng + (tx - cur.lng) * k, cur.lat + (ty - cur.lat) * k] });
       } else {
         trackingDroneId = null;
+        return;
       }
     }
-    requestAnimationFrame(stepFollowCam);
+    followCamRafId = requestAnimationFrame(stepFollowCam);
   };
-  requestAnimationFrame(stepFollowCam);
   window.setInterval(() => {
     if (!document.hidden) syncDashboard();
-  }, 200);
+  }, 400);
   syncDashboard();
 
   map.on('dragstart', stopTracking);
